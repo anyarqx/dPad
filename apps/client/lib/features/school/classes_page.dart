@@ -1,7 +1,9 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:forui/forui.dart';
 
 import '../../shared/api.dart';
+import '../../shared/record_selection.dart';
 import '../../shared/widgets.dart';
 import '../../shared/page_header.dart';
 import '../../shared/section_tabs.dart';
@@ -16,7 +18,7 @@ class ClassesPage extends StatefulWidget {
   final JsonMap data;
   final String? groupId;
   final ValueChanged<String?> open;
-  final ValueChanged<String> openStudent;
+  final ValueChanged<String> openStudent, openSchedule;
   final VoidCallback changed;
   const ClassesPage({
     super.key,
@@ -24,6 +26,7 @@ class ClassesPage extends StatefulWidget {
     required this.data,
     required this.open,
     required this.openStudent,
+    required this.openSchedule,
     required this.changed,
     this.groupId,
   });
@@ -35,6 +38,35 @@ class _ClassesPageState extends State<ClassesPage> {
   String search = '', tab = 'Matrículas';
   String? year;
   Future<JsonMap>? detail;
+  final selection = RecordSelection();
+  @override
+  void dispose() {
+    selection.dispose();
+    super.dispose();
+  }
+
+  Future<void> batchEnrollment(List<JsonMap> roster, String action) async {
+    final rows = roster.where((e) => selection.ids.contains(e['id'])).toList();
+    if (rows.isEmpty) return;
+    final label = action == 'activate' ? 'Ativar' : 'Encerrar';
+    if (!await confirm(context, '$label ${rows.length} matrícula(s)?')) return;
+    try {
+      await widget.api.send('POST', 'bulk', {
+        'resource': 'enrollments',
+        'action': action,
+        'items': [
+          for (final e in rows) {'id': e['id'], 'revision': e['revision']},
+        ],
+      });
+      if (mounted) {
+        selection.clear();
+        refresh();
+      }
+    } catch (e) {
+      if (mounted) feedbackError(context, e);
+    }
+  }
+
   bool get manage =>
       widget.data['session']['user']['role'] == 'admin' ||
       widget.data['session']['user']['department'] == 'secretaria';
@@ -49,8 +81,13 @@ class _ClassesPageState extends State<ClassesPage> {
   @override
   void didUpdateWidget(covariant ClassesPage old) {
     super.didUpdateWidget(old);
-    if (old.groupId != widget.groupId || old.data != widget.data) load();
-    if (old.groupId != widget.groupId) tab = 'Matrículas';
+    if (old.groupId != widget.groupId || !mapEquals(old.data, widget.data)) {
+      load();
+    }
+    if (old.groupId != widget.groupId) {
+      tab = 'Matrículas';
+      selection.ids.clear();
+    }
   }
 
   void load() {
@@ -98,7 +135,7 @@ class _ClassesPageState extends State<ClassesPage> {
         refresh();
       }
     } catch (e) {
-      if (mounted) feedback(context, e);
+      if (mounted) feedbackError(context, e);
     }
   }
 
@@ -127,6 +164,11 @@ class _ClassesPageState extends State<ClassesPage> {
             return PageLayout(
               header: PageHeader(
                 title: group['name'],
+                leading: IconButton(
+                  onPressed: () => widget.open(null),
+                  tooltip: 'Voltar aos cursos e turmas',
+                  icon: const Icon(FLucideIcons.arrowLeft, size: 18),
+                ),
                 subtitle:
                     '${group['course_name']} · ${group['school_year']} / ${group['period_label']} · ${group['grade']} · ${group['shift']}',
                 actions: [
@@ -138,17 +180,6 @@ class _ClassesPageState extends State<ClassesPage> {
                     ),
                 ],
               ),
-              headerPrefix: [
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: TextButton.icon(
-                    onPressed: () => widget.open(null),
-                    icon: const Icon(FLucideIcons.arrowLeft, size: 16),
-                    label: const Text('Cursos e turmas'),
-                  ),
-                ),
-                const SizedBox(height: 12),
-              ],
               children: [
                 SectionTabs(
                   value: tab,
@@ -167,9 +198,13 @@ class _ClassesPageState extends State<ClassesPage> {
                 Expanded(
                   child: tab == 'Horários'
                       ? SchedulePanel(
+                          key: ValueKey(group['id']),
                           api: widget.api,
                           group: group,
-                          configure: configureJournals,
+                          configure: false,
+                          openEditor: configureJournals
+                              ? () => widget.openSchedule(group['id'])
+                              : null,
                         )
                       : tab == 'Justificativas'
                       ? ReportPanel(
@@ -185,88 +220,145 @@ class _ClassesPageState extends State<ClassesPage> {
                           user: JsonMap.from(widget.data['session']['user']),
                           canConfigure: configureJournals,
                         )
-                      : Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Wrap(
-                              spacing: 12,
-                              runSpacing: 12,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              children: [
-                                Text(
-                                  '${roster.where((e) => e['state'] == 'Ativa').length} ativas · ${roster.where((e) => e['state'] == 'Em análise').length} em análise · ${group['capacity']} vagas',
-                                  style: const TextStyle(fontSize: 13),
-                                ),
-                                if (manage)
-                                  button(
-                                    'Matricular aluno',
-                                    () async {
-                                      if (await enrollDialog(
-                                            context,
-                                            widget.api,
-                                            List<JsonMap>.from(
-                                              widget.data['classes'],
-                                            ),
-                                            List<JsonMap>.from(
-                                              widget.data['students'],
-                                            ),
-                                            classGroup: group['id'],
-                                          ) ==
-                                          true) {
-                                        refresh();
-                                      }
-                                    },
-                                    icon: FLucideIcons.userPlus,
-                                    primary: true,
+                      : SelectionScope(
+                          selection: selection,
+                          order: [for (final e in roster) e['id']],
+                          builder: (c) => Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Wrap(
+                                spacing: 12,
+                                runSpacing: 12,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  Text(
+                                    '${roster.where((e) => e['state'] == 'Ativa').length} ativas · ${roster.where((e) => e['state'] == 'Em análise').length} em análise · ${group['capacity']} vagas',
+                                    style: const TextStyle(fontSize: 13),
                                   ),
-                              ],
-                            ),
-                            const SizedBox(height: 16),
-                            Expanded(
-                              child: roster.isEmpty
-                                  ? const Center(
-                                      child: Text(
-                                        'Nenhuma matrícula nesta turma. Cadastre um aluno ou selecione uma pasta existente.',
-                                      ),
-                                    )
-                                  : ListView.separated(
-                                      itemCount: roster.length,
-                                      separatorBuilder: (_, i) =>
-                                          const PixelDivider(),
-                                      itemBuilder: (c, i) {
-                                        final e = roster[i];
-                                        final canOpen = List<JsonMap>.from(
-                                          widget.data['students'],
-                                        ).any((p) => p['id'] == e['student']);
-                                        return ListTile(
-                                          contentPadding:
-                                              const EdgeInsets.symmetric(
-                                                vertical: 8,
+                                  if (manage)
+                                    button(
+                                      'Matricular aluno',
+                                      () async {
+                                        if (await enrollDialog(
+                                              context,
+                                              widget.api,
+                                              List<JsonMap>.from(
+                                                widget.data['classes'],
                                               ),
-                                          title: Text(
-                                            e['student_name'],
-                                            style: const TextStyle(
-                                              fontSize: 14,
-                                            ),
-                                          ),
-                                          subtitle: Text(
-                                            e['registration'] ??
-                                                'Sem identificação informada',
-                                            style: const TextStyle(
-                                              fontSize: 12,
-                                            ),
-                                          ),
-                                          trailing: badge(e['state']),
-                                          onTap: canOpen
-                                              ? () => widget.openStudent(
-                                                  e['student'],
-                                                )
-                                              : null,
-                                        );
+                                              List<JsonMap>.from(
+                                                widget.data['students'],
+                                              ),
+                                              classGroup: group['id'],
+                                            ) ==
+                                            true) {
+                                          refresh();
+                                        }
                                       },
+                                      icon: FLucideIcons.userPlus,
+                                      primary: true,
                                     ),
-                            ),
-                          ],
+                                ],
+                              ),
+                              if (manage && roster.isNotEmpty)
+                                SelectionToolbar(
+                                  selection: selection,
+                                  order: [for (final e in roster) e['id']],
+                                  actions: [
+                                    if (roster
+                                        .where(
+                                          (e) =>
+                                              selection.ids.contains(e['id']),
+                                        )
+                                        .every(
+                                          (e) => e['state'] == 'Em análise',
+                                        ))
+                                      TextButton(
+                                        onPressed: () =>
+                                            batchEnrollment(roster, 'activate'),
+                                        child: const Text(
+                                          'Ativar selecionadas',
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              const SizedBox(height: 16),
+                              Expanded(
+                                child: roster.isEmpty
+                                    ? const Center(
+                                        child: Text(
+                                          'Nenhuma matrícula nesta turma. Cadastre um aluno ou selecione uma pasta existente.',
+                                        ),
+                                      )
+                                    : ListView.separated(
+                                        itemCount: roster.length,
+                                        separatorBuilder: (_, i) =>
+                                            const PixelDivider(),
+                                        itemBuilder: (c, i) {
+                                          final e = roster[i];
+                                          final canOpen = List<JsonMap>.from(
+                                            widget.data['students'],
+                                          ).any((p) => p['id'] == e['student']);
+                                          final order = [
+                                            for (final item in roster)
+                                              item['id'] as String,
+                                          ];
+                                          return ListTile(
+                                            leading: manage
+                                                ? recordCheck(
+                                                    selection,
+                                                    e['id'],
+                                                    order,
+                                                  )
+                                                : null,
+                                            selected: selection.ids.contains(
+                                              e['id'],
+                                            ),
+                                            onLongPress: manage
+                                                ? () => selection.toggle(
+                                                    e['id'],
+                                                    order,
+                                                  )
+                                                : null,
+                                            contentPadding:
+                                                const EdgeInsets.symmetric(
+                                                  vertical: 8,
+                                                ),
+                                            title: Text(
+                                              e['student_name'],
+                                              style: const TextStyle(
+                                                fontSize: 14,
+                                              ),
+                                            ),
+                                            subtitle: Text(
+                                              e['registration'] ??
+                                                  'Sem identificação informada',
+                                              style: const TextStyle(
+                                                fontSize: 12,
+                                              ),
+                                            ),
+                                            trailing: badge(e['state']),
+                                            onTap: canOpen || manage
+                                                ? () {
+                                                    if (manage &&
+                                                        selection.intercept(
+                                                          e['id'],
+                                                          order,
+                                                        )) {
+                                                      return;
+                                                    }
+                                                    if (canOpen) {
+                                                      widget.openStudent(
+                                                        e['student'],
+                                                      );
+                                                    }
+                                                  }
+                                                : null,
+                                          );
+                                        },
+                                      ),
+                              ),
+                            ],
+                          ),
                         ),
                 ),
               ],
@@ -307,36 +399,36 @@ class _ClassesPageState extends State<ClassesPage> {
           ],
         ],
       ),
-      headerPrefix: [],
       children: [
         Row(
           children: [
             Expanded(
-              child: FTextField(
-                hint: 'Buscar curso, turma ou período',
-                control: FTextFieldControl.managed(
-                  onChange: (v) => setState(() => search = v.text),
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    fieldLabel('Buscar', null),
+                    const SizedBox(height: 4),
+                    TextField(
+                      decoration: fieldDecoration(
+                        context,
+                        hint: 'Curso, turma ou período',
+                      ),
+                      onChanged: (text) => setState(() => search = text),
+                    ),
+                  ],
                 ),
               ),
             ),
             const SizedBox(width: 12),
             SizedBox(
-              width: 145,
-              child: DropdownButtonFormField<String>(
-                initialValue: year ?? '',
-                isExpanded: true,
-                decoration: const InputDecoration(
-                  labelText: 'Ano',
-                  border: OutlineInputBorder(),
-                  isDense: true,
-                ),
-                items: [
-                  const DropdownMenuItem(value: '', child: Text('Todos')),
-                  for (final y in years)
-                    DropdownMenuItem(value: y, child: Text(y)),
-                ],
-                onChanged: (v) => setState(() => year = v == '' ? null : v),
-              ),
+              width: 132,
+              child: selector('Ano', year ?? '', [
+                const DropdownMenuItem(value: '', child: Text('Todos')),
+                for (final y in years)
+                  DropdownMenuItem(value: y, child: Text(y)),
+              ], (v) => setState(() => year = v == '' ? null : v)),
             ),
           ],
         ),
@@ -381,40 +473,25 @@ class _ClassesPageState extends State<ClassesPage> {
                               .toLowerCase()
                               .contains(search.toLowerCase()),
                     )) ...[
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    course['name'],
-                                    style: const TextStyle(
-                                      fontSize: 17,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 5),
-                                  Text(
-                                    '${course['modality']}${course['archived'] == 1 ? ' · Arquivado' : ''}',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      color: Theme.of(context).hintColor,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            if (manage)
-                              IconButton(
-                                tooltip: 'Editar curso ${course['name']}',
-                                onPressed: () => courseForm(course),
-                                icon: const Icon(FLucideIcons.pencil, size: 18),
-                              ),
-                          ],
+                      ListTile(
+                        leading: const Icon(
+                          FLucideIcons.graduationCap,
+                          size: 20,
                         ),
+                        title: Text(
+                          course['name'],
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        subtitle: Text(
+                          "${course['modality']}${course['archived'] == 1 ? ' · Arquivado' : ''}",
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        onTap: manage ? () => courseForm(course) : null,
+                        trailing: manage
+                            ? const Icon(FLucideIcons.pencil, size: 16)
+                            : null,
                       ),
                       for (final g in groups.where(
                         (g) => g['course'] == course['id'],
@@ -608,6 +685,7 @@ class _ClassFormState extends State<ClassForm> {
       widget.courses.where((c) => c['archived'] == 0).firstOrNull?['id'];
   late String shift = widget.group?['shift'] ?? 'Matutino';
   late bool archived = widget.group?['archived'] == 1;
+  late String attendanceMode = widget.group?['attendance_mode'] ?? 'lesson';
   bool saving = false;
   String? error;
   @override
@@ -683,6 +761,10 @@ class _ClassFormState extends State<ClassForm> {
                 value: archived,
                 onChanged: saving ? null : (v) => setState(() => archived = v!),
               ),
+            selector('Frequência', attendanceMode, const [
+              DropdownMenuItem(value: 'lesson', child: Text('Por hora-aula')),
+              DropdownMenuItem(value: 'day', child: Text('Por dia letivo')),
+            ], (v) => setState(() => attendanceMode = v!)),
             if (error != null)
               Text(
                 error!,
@@ -718,6 +800,7 @@ class _ClassFormState extends State<ClassForm> {
                       'school_year': int.tryParse(year.text),
                       'period_label': period.text,
                       'grade': grade.text,
+                      'attendance_mode': attendanceMode,
                       'capacity': int.tryParse(capacity.text),
                       'shift': shift,
                       'archived': archived ? 1 : 0,

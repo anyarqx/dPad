@@ -55,3 +55,24 @@ class _FieldHelpState extends State<FieldHelp> {
     ),
   );
 }
+
+// Single-line controls share a height that grows with the system text scale.
+double fieldHeight(BuildContext context) =>
+    MediaQuery.textScalerOf(context).scale(20) + 20;
+
+InputDecoration fieldDecoration(
+  BuildContext context, {
+  String? hint,
+  Widget? suffix,
+  bool multiline = false,
+  bool enabled = true,
+}) => InputDecoration(
+  enabled: enabled,
+  hintText: hint,
+  isDense: true,
+  constraints: multiline
+      ? null
+      : BoxConstraints.tightFor(height: fieldHeight(context)),
+  suffixIcon: suffix,
+  suffixIconConstraints: const BoxConstraints(minWidth: 36, minHeight: 24),
+);

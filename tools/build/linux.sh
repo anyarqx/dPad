@@ -15,6 +15,7 @@ test -x "$bundle/papel_digital"
 rm -rf "$bundle/server"
 mkdir -p "$bundle/server" "$root/dist"
 cp -a apps/server/build/server/bundle/. "$bundle/server/"
+cp assets/banco-mock.zip "$bundle/"
 test -x "$bundle/server/bin/dPad_server"
 tar -czf "$root/dist/DoPapelAoDigital-linux-$arch.tar.gz" -C "$bundle" .
 printf 'Bundle: %s\n' "$root/dist/DoPapelAoDigital-linux-$arch.tar.gz"

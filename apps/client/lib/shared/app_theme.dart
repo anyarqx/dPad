@@ -169,8 +169,8 @@ ThemeData materialTheme(FThemeData data, {required bool dark}) {
     ),
     inputDecorationTheme: InputDecorationThemeData(
       filled: true,
-      fillColor: dark ? const Color(0xFF232428) : const Color(0xFFF9F9FB),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 13),
+      fillColor: dark ? const Color(0xFF383A40) : const Color(0xFFF9F9FB),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       border: border,
       enabledBorder: border,
       focusedBorder: border.copyWith(
@@ -186,8 +186,23 @@ ThemeData materialTheme(FThemeData data, {required bool dark}) {
       textColor: data.colors.foreground,
       selectedColor: data.colors.foreground,
       selectedTileColor: data.colors.secondary,
+      titleTextStyle: base.textTheme.titleSmall!.copyWith(
+        fontSize: 14,
+        height: 1.35,
+        fontWeight: FontWeight.w600,
+        color: data.colors.foreground,
+      ),
+      subtitleTextStyle: base.textTheme.bodySmall!.copyWith(
+        fontSize: 13,
+        height: 1.35,
+        color: data.colors.mutedForeground,
+      ),
       minLeadingWidth: 20,
       horizontalTitleGap: 10,
+      minVerticalPadding: 12,
+      minTileHeight: 54,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
     ),
     popupMenuTheme: PopupMenuThemeData(
       color: data.colors.card,

@@ -32,32 +32,45 @@ class BrazilianLocalities {
 
 class LocalityField extends StatelessWidget {
   final TextEditingController controller;
-  final bool enabled;
+  final bool enabled, country;
   final String label;
+  static final countries = rootBundle
+      .loadString('assets/data/countries.json')
+      .then(
+        (source) => [
+          for (final row in jsonDecode(source) as List)
+            SearchChoice(row[1], row[1], description: row[0]),
+        ],
+      );
   const LocalityField({
     super.key,
     required this.controller,
     this.enabled = true,
+    this.country = false,
     this.label = 'Naturalidade',
   });
   Future<void> select(BuildContext context) async {
     try {
-      final catalog = await BrazilianLocalities.catalog;
+      final choices = country
+          ? await countries
+          : (await BrazilianLocalities.catalog).cities;
       if (!context.mounted) return;
       final result = await pickChoice(
         context,
         title: label,
-        choices: [SearchChoice('', 'Não informado'), ...catalog.cities],
+        choices: [SearchChoice('', 'Não informado'), ...choices],
         selected: controller.text,
-        hint: 'Município, UF ou estado — ex.: Santarém PA',
-        allowCustom: true,
+        hint: country
+            ? 'Buscar país'
+            : 'Município, UF ou estado — ex.: Santarém PA',
+        allowCustom: !country,
       );
       if (result != null) controller.text = result;
     } catch (e) {
       if (context.mounted) {
         feedback(
           context,
-          'Não foi possível carregar o catálogo de municípios. $e',
+          'Não foi possível carregar a lista de localidades. $e',
         );
       }
     }
@@ -67,15 +80,15 @@ class LocalityField extends StatelessWidget {
   Widget build(BuildContext c) => ValueListenableBuilder(
     valueListenable: controller,
     builder: (c, value, _) => Padding(
-      padding: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.only(bottom: 10),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           fieldLabel(
             label,
-            'Pesquise município e UF na lista do IBGE. Para uma localidade no exterior ou localidade não encontrada, digite a identificação e escolha Usar.',
+            country ? 'Selecione o país da nacionalidade.' : 'Pesquise município e UF. Para uma localidade no exterior, digite e escolha Usar.',
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 4),
           Semantics(
             label: label,
             value: value.text,
@@ -84,13 +97,17 @@ class LocalityField extends StatelessWidget {
               key: ValueKey('picker:$label'),
               onTap: enabled ? () => select(c) : null,
               child: InputDecorator(
-                decoration: InputDecoration(
+                decoration: fieldDecoration(
+                  c,
                   enabled: enabled,
-                  border: const OutlineInputBorder(),
-                  suffixIcon: const Icon(Icons.search, size: 19),
+                  suffix: const Icon(Icons.search, size: 17),
                 ),
                 child: Text(
-                  value.text.isEmpty ? 'Selecionar município / UF' : value.text,
+                  value.text.isEmpty
+                      ? (country
+                            ? 'Selecionar país'
+                            : 'Selecionar município / UF')
+                      : value.text,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: Theme.of(c).textTheme.bodyMedium,

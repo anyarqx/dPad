@@ -1,11 +1,15 @@
 name: Distribuição
 on:
+  push:
+    branches: [main]
+    tags: ['Demo-rc[0-9]+']
+  pull_request:
   workflow_dispatch:
     inputs:
       linux_x64:
         description: linux-x64
         type: boolean
-        default: false
+        default: true
       linux_arm64:
         description: linux-arm64
         type: boolean
@@ -13,7 +17,7 @@ on:
       windows_x64:
         description: windows-x64
         type: boolean
-        default: false
+        default: true
       windows_arm64:
         description: windows-arm64
         type: boolean
@@ -25,7 +29,7 @@ on:
       android_arm64:
         description: android-arm64
         type: boolean
-        default: false
+        default: true
       android_x64:
         description: android-x64
         type: boolean
@@ -33,11 +37,11 @@ on:
       web:
         description: web
         type: boolean
+        default: true
+      android_signed:
+        description: Assinar Android com os secrets da distribuição
+        type: boolean
         default: false
-      tag:
-        description: Tag de release existente (opcional; vazio gera apenas artifacts)
-        type: string
-        required: false
 permissions:
   contents: read
 concurrency:
@@ -56,10 +60,13 @@ jobs:
         shell: bash
         env:
           INPUTS: ${{ toJSON(inputs) }}
+          EVENT: ${{ github.event_name }}
         run: |
           python3 - <<'PYTHON'
           import json, os
           options = json.loads(os.environ['INPUTS'] or '{}') or {}
+          if os.environ['EVENT'] != 'workflow_dispatch':
+              options = dict.fromkeys(['linux_x64', 'windows_x64', 'android_arm64', 'web'], True)
           entries = [('linux_x64', {'id': 'linux-x64', 'os': 'ubuntu-22.04', 'command': 'bash tools/build/linux.sh x64', 'platform': 'linux'}), ('linux_arm64', {'id': 'linux-arm64', 'os': 'ubuntu-22.04-arm', 'command': 'bash tools/build/linux.sh arm64', 'platform': 'linux'}), ('windows_x64', {'id': 'windows-x64', 'os': 'windows-2022', 'command': './tools/build/windows.ps1 -Architecture x64', 'platform': 'windows'}), ('windows_arm64', {'id': 'windows-arm64', 'os': 'windows-11-arm', 'command': './tools/build/windows.ps1 -Architecture arm64', 'platform': 'windows'}), ('android_armv7', {'id': 'android-armv7', 'os': 'ubuntu-24.04', 'command': 'bash tools/build/android.sh armv7', 'platform': 'android'}), ('android_arm64', {'id': 'android-arm64', 'os': 'ubuntu-24.04', 'command': 'bash tools/build/android.sh arm64', 'platform': 'android'}), ('android_x64', {'id': 'android-x64', 'os': 'ubuntu-24.04', 'command': 'bash tools/build/android.sh x64', 'platform': 'android'}), ('web', {'id': 'web', 'os': 'ubuntu-24.04', 'command': 'bash tools/build/web.sh', 'platform': 'web'})]
           selected = [m for key, m in entries if options.get(key) is True]
           with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
@@ -76,6 +83,7 @@ jobs:
       - uses: ./.github/actions/setup-flutter
         with:
           version: ${{ env.FLUTTER_VERSION }}
+      - run: cmp LICENSE apps/client/assets/LICENSE
       - working-directory: apps/server
         run: |
           dart pub get
@@ -85,7 +93,7 @@ jobs:
         run: |
           flutter pub get
           flutter analyze
-          flutter test
+      - run: python3 tools/test-client.py
   build:
     needs: [select, verify]
     if: needs.select.outputs.any == 'true'
@@ -107,7 +115,7 @@ jobs:
         with:
           version: ${{ env.FLUTTER_VERSION }}
       - name: Assinatura Android
-        if: matrix.platform == 'android'
+        if: matrix.platform == 'android' && inputs.android_signed == true
         shell: bash
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -116,26 +124,34 @@ jobs:
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -eu
-          : "${KEYSTORE_BASE64:?}" "${KEYSTORE_PASSWORD:?}" "${KEY_ALIAS:?}" "${KEY_PASSWORD:?}"
+          if [[ -z "$KEYSTORE_BASE64" || -z "$KEYSTORE_PASSWORD" || -z "$KEY_ALIAS" || -z "$KEY_PASSWORD" ]]; then
+            echo '::error::Configure os quatro secrets ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS e ANDROID_KEY_PASSWORD para assinar o APK.'
+            exit 1
+          fi
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > apps/client/android/app/release.jks
           printf 'storeFile=release.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' "$KEYSTORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > apps/client/android/key.properties
       - name: Compilar e empacotar (Linux, Android e Web)
         if: matrix.platform != 'windows'
         shell: bash
-        run: ${{ matrix.command }}
+        run: ${{ matrix.command }} ${{ matrix.platform == 'android' && inputs.android_signed != true && 'debug' || '' }}
       - name: Compilar e empacotar (Windows)
         if: matrix.platform == 'windows'
         shell: pwsh
         run: ${{ matrix.command }}
+      - name: Verificar pacote Web com o servidor
+        if: matrix.platform == 'web'
+        run: |
+          (cd apps/server && dart pub get && dart build cli --target bin/dPad_server.dart -o build/server)
+          python3 tools/smoke-server.py
       - uses: actions/upload-artifact@v4
         with:
           name: dist-${{ matrix.id }}
-          path: dist/DoPapelAoDigital-${{ matrix.id }}.*
+          path: dist/DoPapelAoDigital-${{ matrix.id }}*
           if-no-files-found: error
           retention-days: 14
   publish:
     needs: build
-    if: inputs.tag != ''
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/Demo-rc')
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -157,18 +173,13 @@ jobs:
       - name: Publicar
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
         run: |
-          shopt -s nullglob
-          new_files=(dist/DoPapelAoDigital-*)
-          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' > /tmp/release-assets
-          while IFS= read -r name; do
-            case "$name" in
-              DoPapelAoDigital-*.zip|DoPapelAoDigital-*.tar.gz|DoPapelAoDigital-*.apk)
-                if [[ ! -f "dist/$name" ]]; then
-                  gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$name" --dir dist
-                fi;;
-            esac
-          done < /tmp/release-assets
-          (cd dist && sha256sum -- DoPapelAoDigital-* > SHA256SUMS.txt)
-          gh release upload "$TAG" "${new_files[@]}" dist/SHA256SUMS.txt --clobber --repo "$GITHUB_REPOSITORY"
+          if state=$(gh release view "$TAG" --json isDraft --jq '.isDraft'); then
+            [[ "$state" == true ]] || exit 0
+          else
+            gh release create "$TAG" --verify-tag --draft --prerelease --title "dPad $TAG" --generate-notes
+          fi
+          gh release upload "$TAG" dist/DoPapelAoDigital-* dist/SHA256SUMS.txt --clobber
+          gh release edit "$TAG" --draft=false

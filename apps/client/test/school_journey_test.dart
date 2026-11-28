@@ -1,3 +1,5 @@
+import 'package:dPad/features/school/record_grid.dart';
+
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -14,6 +16,7 @@ import 'package:dPad/shared/api.dart';
 import 'package:dPad/features/accounts/accounts_page.dart';
 import 'package:dPad/features/school/classes_page.dart';
 import 'package:dPad/features/school/journal_panel.dart';
+import 'package:dPad/features/school/grades_panel.dart';
 import 'package:dPad/features/students/student_form.dart';
 import 'package:dPad/features/students/students_page.dart';
 
@@ -206,15 +209,43 @@ void main() {
       await tap('Pastas de alunos');
       await tap('Cadastrar aluno');
       form = find.byType(StudentForm);
+      tester.view.physicalSize = const Size(390, 720);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 220);
+      await tester.pumpAndSettle();
+      final layoutError = tester.takeException();
+      expect(layoutError, isNull, reason: layoutError?.toString());
+      expect(
+        tester.getBottomRight(find.text('Salvar aluno')).dy,
+        lessThanOrEqualTo(500),
+      );
+      await capture('cadastro-janela-estreita');
+      tester.view.resetViewInsets();
+      tester.view.physicalSize = const Size(1440, 1000);
+      await tester.pumpAndSettle();
+      await tap('Sem matrícula');
+      await tap('Formação cadastrada · GRP-01');
       await tap('Sem modelo');
       await tap('Modelo cadastrado', last: true);
       await fill(form, 0, 'Pessoa matriculada');
       await fill(form, 2, 'CAD-001');
       await fill(form, 3, '15/04/2010');
-      await fill(form, 7, 'Responsável informado');
-      await fill(form, 12, 'Contato informado');
-      await tap('Criar pasta');
-      await tap('Pessoa matriculada');
+      await click(find.byKey(const ValueKey('picker:Nacionalidade')));
+      await tester.enterText(
+        find.byKey(const ValueKey('picker-query')),
+        'Brasil',
+      );
+      await tester.pumpAndSettle();
+      await click(find.widgetWithText(ListTile, 'Brasil'));
+      for (final (name, value) in [
+        ('Responsável', 'Responsável informado'),
+        ('Valor', 'Contato informado'),
+      ]) {
+        final field = find.byKey(ValueKey('field:$name'));
+        await tester.ensureVisible(field);
+        await tester.enterText(field, value);
+      }
+      await tap('Salvar aluno');
+      expect(find.text('Pessoa matriculada'), findsOneWidget);
       expect(find.text('CPF'), findsOneWidget);
       expect(find.text('Declaração'), findsOneWidget);
       expect(find.text('Cartão SUS'), findsNothing);
@@ -239,24 +270,18 @@ void main() {
       await fill(form, 3, 'senha do aluno para teste');
       await tap('Professor');
       await tap('Aluno', last: true);
-      await click(
-        find.descendant(of: form, matching: find.text('Pessoa matriculada')),
-      );
+      await click(find.byKey(const ValueKey('picker:Aluno')));
+      await tap('Pessoa matriculada', last: true);
       await tap('Salvar conta');
       final accounts = await tester.runAsync(() => api.get('accounts'));
       expect(accounts, hasLength(2));
-      await tester.runAsync(
-        () => api.send('POST', 'accounts', {
-          'name': 'Docente cadastrado',
-          'login': 'docente-cadastrado',
-          'role': 'professor',
-          'password': 'senha longa do docente',
-        }),
-      );
       await tap('Cursos e turmas');
       await tap('GRP-01');
       await tap('Diários');
       await tap('Org. Acadêmica');
+      await tap('Horários');
+      expect(find.text('Domingo'), findsOneWidget);
+      expect(find.byKey(const ValueKey('picker:Turma')), findsNothing);
       await tap('Disciplinas');
       await tap('Cadastrar disciplina');
       form = find.byType(AlertDialog);
@@ -266,41 +291,77 @@ void main() {
       await tap('Matrizes');
       await tap('Adicionar componente');
       form = find.byType(AlertDialog);
-      await fill(form, 0, 'Fase 1');
+      await fill(form, 0, 'Etapa inicial');
       await fill(form, 1, '40');
       await fill(form, 2, '45');
       await tap('Salvar');
       expect(find.text('Componente registrado'), findsOneWidget);
       await capture('matriz-por-fase');
+      await tap('Professores');
+      await tap('Cadastrar professor');
+      form = find.byType(AlertDialog);
+      await fill(form, 0, 'Docente cadastrado');
+      await tap('Selecionar disciplinas');
+      await tap('Componente registrado');
+      await tap('Confirmar');
+      await tap('Salvar');
+      final catalog = await tester.runAsync(() => api.get('academic/catalog'));
+      final teachers = List<JsonMap>.from(catalog['teachers']);
+      expect(teachers.single['login'], isNull);
+      expect(teachers.single['subjects'], isNotEmpty);
+      await click(find.byTooltip('Criar acesso para Docente cadastrado'));
+      form = find.byType(AccountForm);
+      await fill(form, 0, 'docente-cadastrado');
+      await fill(form, 1, 'senha longa do docente');
+      await fill(form, 2, 'senha longa do docente');
+      await tap('Salvar conta');
+      await capture('professor-e-disciplinas');
+
       await tap('Cursos e turmas');
       await tap('GRP-01');
       await tap('Diários');
-      await tap('Adicionar diário');
-      form = find.byType(AlertDialog);
-      await tap('Criar diário');
       await tap('Componente registrado');
+      await tap('Docentes');
+      await tap('Adicionar docentes');
+      await tap('Docente cadastrado');
+      await tap('Confirmar');
+      await tap('Salvar atribuições');
       await tap('Registrar aula');
       form = find.byType(LessonForm);
       await fill(form, 2, 'Conteúdo e atividades registrados pelo docente.');
-      await tap('Marcar todos presentes');
-      await tap('Presente');
-      await tap('Ausente', last: true);
+      await fill(form, 1, '2');
+      await tap('Preencher pendentes com presença');
+      await fill(form, 3, '1');
       await tap('Salvar rascunho');
+      await tap('Frequência mensal');
+      tester.view.physicalSize = const Size(390, 560);
+      await load();
+      final grid = find.byType(RecordGrid);
+      await fill(grid, 1, '3');
+      await tap('Salvar alterações');
+      expect(find.textContaining('informe de 0 a 2 faltas'), findsOneWidget);
+      await fill(grid, 1, '2');
+      await tap('Salvar alterações');
+      expect(grid, findsNothing);
+      tester.view.physicalSize = const Size(1440, 1000);
+      await load();
       await tap('Enviar para revisão');
       await tap('Confirmar');
       await tap('Publicar aula');
       await tap('Confirmar');
       expect(find.text('Publicado'), findsOneWidget);
       await capture('diario-publicado');
+      await tap('Frequência mensal');
+      await capture('frequencia-mensal');
+      await click(find.byType(CloseButton));
+      await load();
       await tap('Avaliações e notas');
       await tap('Lançar avaliação');
-      form = find.byType(AlertDialog);
+      form = find.byType(GradeForm);
       await fill(form, 0, 'Avaliação prática');
       await fill(form, 1, 'Unidade 1');
       await fill(form, 3, '10');
       await fill(form, 4, '1');
-      await tap('Pendente');
-      await tap('Lançada', last: true);
       await fill(form, 5, '8,5');
       await tap('Salvar rascunho');
       await tap('Avaliação prática');
@@ -309,10 +370,24 @@ void main() {
       await tap('Publicar notas');
       await tap('Confirmar');
       await capture('notas-publicadas');
+      await tap('Grade de notas');
+      await capture('grade-notas');
+      await click(find.byType(CloseButton));
+      await load();
       await tap('Horários');
+      expect(find.text('Adicionar horário'), findsNothing);
+      expect(find.text('Domingo'), findsOneWidget);
+      await tap('Editar na Org. Acadêmica');
       await tap('Adicionar horário');
       form = find.byType(AlertDialog);
-      await fill(form, 0, '07:15');
+      await click(
+        find.byKey(const ValueKey('select:Diário / componente:null')),
+      );
+      await tap(
+        'Componente registrado · Etapa inicial · Docente cadastrado',
+        last: true,
+      );
+      await fill(form, 0, '0715');
       await fill(form, 1, '08:00');
       await fill(form, 2, '${DateTime.now().year}-01-01');
       await fill(form, 3, '${DateTime.now().year}-12-31');
@@ -334,10 +409,13 @@ void main() {
             .map((w) => w.data)
             .join(' | '),
       );
+      await click(find.byTooltip('Adicionar em Terça às 07:15'));
+      expect(find.text('Terça · 07:15–08:00'), findsOneWidget);
+      await tap('Cancelar');
       await capture('horario-por-dia');
 
       await click(find.byTooltip('Sair da conta'));
-      expect(find.text('Entrar na escola'), findsOneWidget);
+      expect(find.text('Entrar no dPad'), findsOneWidget);
       await tester.enterText(
         find.byType(EditableText).at(0),
         'aluno-cadastrado',
@@ -388,7 +466,7 @@ void main() {
       final studentState = tester.state(find.byType(StudentsPage));
       app.themeMode.value = ThemeMode.dark;
       tester.view.physicalSize = const Size(390, 844);
-      await tester.pumpAndSettle();
+      await load();
       expect(tester.state(find.byType(StudentsPage)), same(studentState));
       expect(tester.widget<TabBar>(find.byType(TabBar)).isScrollable, isTrue);
       expect(tester.takeException(), isNull);
@@ -430,6 +508,8 @@ void main() {
       await tap('Analisar justificativa');
       form = find.byType(AlertDialog);
       await fill(form, 0, 'Documento e motivo conferidos. Falta justificada.');
+      await click(find.byKey(const ValueKey('select:Resultado:null')));
+      await tap('Deferir justificativa');
       await tap('Salvar');
       expect(find.text('Deferida'), findsOneWidget);
       await capture('justificativa-analisada');
@@ -481,6 +561,14 @@ void main() {
       await tester.enterText(archiveSearch, '');
       await tester.pumpAndSettle();
       await tap('Ata da reunião.pdf');
+      expect(
+        tester
+            .widget<ListTile>(
+              find.widgetWithText(ListTile, 'Ata da reunião.pdf'),
+            )
+            .selected,
+        isTrue,
+      );
       final pane = find.byKey(const ValueKey('details-pane'));
       final oldWidth = tester.getSize(pane).width;
       await tester.drag(
@@ -512,7 +600,7 @@ void main() {
       );
       await tap('Raiz do arquivo', last: true);
       await tap('Salvar pasta');
-      await tap('Arquivo administrativo');
+      await tap('Arquivo');
       await click(find.byTooltip('Opções da pasta Pré-matrícula'));
       await tap('Excluir pasta vazia');
       await tap('Confirmar');
@@ -527,10 +615,10 @@ void main() {
             .firstWhere((d) => d['name'] == 'Ata da reunião.pdf')['folder'],
         parent['id'],
       );
-      expect(find.text('Ata da reunião.pdf'), findsNothing);
+      expect(find.text('Ata da reunião.pdf'), findsOneWidget);
       await tap('Atas de teste');
       expect(find.text('Ata da reunião.pdf'), findsOneWidget);
-      await tap('Arquivo administrativo');
+      await tap('Arquivo');
       final rootSearch = find.descendant(
         of: find.byKey(const ValueKey('archive-search')),
         matching: find.byType(EditableText),
@@ -540,7 +628,19 @@ void main() {
       expect(find.text('Ata da reunião.pdf'), findsOneWidget);
       await tester.enterText(rootSearch, '');
       await tester.pumpAndSettle();
-      expect(find.text('Ata da reunião.pdf'), findsNothing);
+      expect(find.text('Ata da reunião.pdf'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.f1);
+      await tester.pumpAndSettle();
+      expect(find.text('Tecla'), findsOneWidget);
+      expect(find.text('Ação'), findsOneWidget);
+      expect(find.text('Alt + ↑'), findsOneWidget);
+      await capture('atalhos-de-teclado');
+      await click(find.text('Fechar'));
+      await tester.longPress(find.text('Ata da reunião.pdf'));
+      await tester.pumpAndSettle();
+      expect(find.text('1 selecionado'), findsOneWidget);
+      await capture('arquivo-selecao');
+      await click(find.byTooltip('Limpar seleção (Esc)'));
       await click(find.byTooltip('Recolher navegação'));
       expect(app.preferences.getBool('sidebarCollapsed'), isTrue);
       expect(find.byTooltip('Expandir navegação'), findsOneWidget);

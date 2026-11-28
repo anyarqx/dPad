@@ -19,17 +19,22 @@ $bundle = "$root/apps/client/build/windows/$Architecture/runner/Release"
 if (Test-Path "$bundle/server") { Remove-Item -Recurse -Force "$bundle/server" }
 New-Item -ItemType Directory -Force "$bundle/server", "$root/dist" | Out-Null
 Copy-Item -Recurse -Force "$root/apps/server/build/server/bundle/*" "$bundle/server/"
+Copy-Item -Force "$root/assets/banco-mock.zip" "$bundle/"
 foreach ($file in @('papel_digital.exe','server/bin/dPad_server.exe','flutter_windows.dll','data/flutter_assets/assets/logo.svg')) {
   if (-not (Test-Path "$bundle/$file")) { throw "Arquivo ausente: $file" }
 }
 $temporary = Join-Path ([IO.Path]::GetTempPath()) ('dpad-' + [guid]::NewGuid())
+$instance = [guid]::NewGuid().ToString()
 $port = Get-Random -Minimum 20000 -Maximum 45000
-$server = Start-Process "$bundle/server/bin/dPad_server.exe" -ArgumentList @('--data', ('"' + $temporary + '"'), '--port', "$port") -PassThru -NoNewWindow
+$server = Start-Process "$bundle/server/bin/dPad_server.exe" -ArgumentList @('--data', ('"' + $temporary + '"'), '--host', '127.0.0.1', '--port', "$port", '--instance', $instance) -PassThru -NoNewWindow
 try {
   $healthy = $false
   for ($i = 0; $i -lt 100; $i++) {
     if ($server.HasExited) { throw 'Servidor encerrou durante a inicialização' }
-    try { if ((Invoke-RestMethod "http://127.0.0.1:$port/health" -TimeoutSec 2).application -eq 'papel-digital') { $healthy = $true; break } } catch {}
+    try {
+      $health = Invoke-RestMethod "http://127.0.0.1:$port/health" -TimeoutSec 2
+      if ($health.application -eq 'papel-digital' -and $health.instance -eq $instance) { $healthy = $true; break }
+    } catch {}
     Start-Sleep -Milliseconds 200
   }
   if (-not $healthy) { throw 'Servidor não respondeu à rota de saúde' }

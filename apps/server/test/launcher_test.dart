@@ -54,6 +54,86 @@ void main() {
     return server;
   }
 
+  test(
+    'hospeda base fictícia apenas em loopback e mantém a instalação separada',
+    () async {
+      final host = LocalHost();
+      addTearDown(() async {
+        await host.stop();
+        final demo = Directory('${data.path}.test');
+        if (await demo.exists()) await demo.delete(recursive: true);
+      });
+      final normalPort = await freePort(), demoPort = await freePort();
+      Future<Uri> start(int port, {bool testMode = false}) => host.start(
+        executable: executable,
+        dataDirectory: data.path,
+        port: port,
+        testMode: testMode,
+      );
+      final normal = await start(normalPort);
+      await expectLater(start(demoPort, testMode: true), throwsStateError);
+      expect(host.address, normal);
+      await host.stop();
+      final demo = await start(demoPort, testMode: true);
+      final health = jsonDecode((await http.get(demo.resolve('/health'))).body);
+      expect(health['listen'], '127.0.0.1');
+      expect(health['test'], true);
+      final students = await http.get(
+        demo.resolve('/api/v1/students'),
+        headers: {'X-Profile': 'admin'},
+      );
+      expect(students.statusCode, 200);
+      expect(jsonDecode(students.body), hasLength(1000));
+      await host.stop();
+      final original = await start(normalPort);
+      final status = await http.get(original.resolve('/api/v1/auth/status'));
+      expect(jsonDecode(status.body)['setupRequired'], true);
+    },
+  );
+
+  test(
+    'troca a porta controlada e recupera a anterior se a nova estiver ocupada',
+    () async {
+      final host = LocalHost();
+      addTearDown(host.stop);
+      final first = await freePort();
+      final second = await freePort();
+      Future<Uri> start(int port) => host.start(
+        executable: executable,
+        dataDirectory: data.path,
+        port: port,
+      );
+      final old = await start(first);
+      final current = await start(second);
+      expect(current.port, second);
+      expect(
+        await http
+            .get(current.resolve('/health'))
+            .then((r) => jsonDecode(r.body)['port']),
+        second,
+      );
+      await expectLater(
+        http.get(old.resolve('/health')),
+        throwsA(isA<http.ClientException>()),
+      );
+      final occupied = await HttpServer.bind('127.0.0.1', 0);
+      addTearDown(() => occupied.close(force: true));
+      occupied.listen((r) {
+        r.response.write('Outra aplicação');
+        r.response.close();
+      });
+      await expectLater(start(occupied.port), throwsException);
+      expect(host.address, current);
+      expect((await http.get(current.resolve('/health'))).statusCode, 200);
+      expect(
+        (await http.get(Uri.parse('http://127.0.0.1:${occupied.port}/health')))
+            .body,
+        'Outra aplicação',
+      );
+      await host.stop();
+    },
+  );
+
   test('inicia, aguarda saúde própria, evita partida concorrente e persiste após reiniciar', () async {
     final port = await freePort();
     final server = launcher(port);

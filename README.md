@@ -1,18 +1,50 @@
-# Do Papel ao Digital
+# dPad · Do Papel ao Digital
 
-Flutter, servidor Dart/Shelf, SQLite/Drift e arquivos locais. Uma pasta reúne a identificação e os documentos de um aluno; cursos, períodos, turmas, matrículas, diários e solicitações mantêm vínculos reais no servidor. A instalação começa sem alunos, cursos ou arquivos fictícios.
+Aplicativo para gerenciar pastas de alunos, matrículas, horários, diários, documentos e solicitações. O cliente Flutter usa um servidor Dart com SQLite e armazenamento local de arquivos.
 
-## Executar
+![Grade semanal](apps/client/assets/help/horarios.png)
 
-Ambiente verificado: Flutter 3.47.5, Dart 3.13.4, Java 21 e Android SDK 36. Linux requer as dependências de desenvolvimento GTK do Flutter.
+## Abrir pela primeira vez
+
+Os pacotes de distribuição ficam em [Releases](https://github.com/anyarqx/dPad/releases).
+
+| Plataforma | Como abrir |
+| --- | --- |
+| Windows | Extraia todo o ZIP e abra `papel_digital.exe`. |
+| Linux | Extraia todo o `.tar.gz` e execute `./papel_digital`. O sistema precisa de GTK 3. |
+| Android | Instale o APK da arquitetura do aparelho. Informe o endereço do servidor, como `http://192.168.1.25:8080` para o APK de demonstração na rede local. Uma distribuição assinada em modo release usa HTTPS. |
+| Web | Extraia o ZIP e sirva a pasta pela opção `--web` do servidor. Abra o endereço HTTP do servidor no navegador. A interface e a API compartilham a mesma origem. |
+
+No desktop, abra **Servidor → Conexão e hospedagem**:
+
+- Para experimentar, escolha **Este computador**, marque **Usar dados fictícios** e clique em **Hospedar nesta máquina**. A demonstração usa uma base isolada com 1.000 alunos, 36 turmas e perfis de teste.
+- Para iniciar uma instalação, escolha **Este computador**, mantenha a opção de dados fictícios desmarcada e hospede. A instalação começa vazia. Crie a primeira conta de administração no computador que hospeda o servidor.
+- Para entrar em uma instalação que já existe, escolha **Servidor existente**, informe a URL e use a conta fornecida pela administração. **Servidor → Verificar conexão** mostra os endereços de uma instalação que está em execução.
+
+A hospedagem normal escuta por padrão na rede local na porta 8080. Use rede controlada para testes. Para acesso público ou uso com dados institucionais, a implantação deve proteger o acesso, configurar HTTPS e manter backups da instalação.
+
+## Primeiros cadastros
+
+1. Cadastre o curso e a turma em **Cursos e turmas**.
+2. Configure os documentos exigidos em **Modelos de pasta** e associe o modelo ao curso ou defina o padrão em **Servidor → Manutenção**. Há um [modelo editável](assets/templates/pasta-escolar.json).
+3. Cadastre a pessoa em **Pastas de alunos**. A matrícula pode ser feita agora ou depois. Use **Criar acesso** no cadastro quando a pessoa precisar entrar no dPad.
+4. Abra **Org. Acadêmica → Horários** para ver a grade de uma turma ativa do ano letivo mais recente. Troque a turma pelo seletor ou abra a edição pelo horário da própria turma. No diário, lance frequência e notas. O boletim mostra os registros publicados.
+
+O **Arquivo de documentos** aceita PDF, JPEG, PNG e WebP de até 30 MB. **Digitalizar** junta imagens recortadas e ordenadas em um PDF. **Solicitações** acompanha pedidos por protocolo e **Atendimento** reúne as ações da equipe. Os guias e atalhos estão no menu **Ajuda**.
+
+## Executar a partir do código
+
+Use Flutter 3.47.5 e Dart 3.13, incluído no SDK Flutter. Para desktop Linux, instale clang, CMake, Ninja, pkg-config, cabeçalhos GTK 3 e liblzma.
+
+Em um terminal, inicie o servidor:
 
 ```bash
 cd apps/server
 dart pub get
-dart run bin/dPad_server.dart --data ../../data
+dart run bin/dPad_server.dart --data ../../data --host 127.0.0.1
 ```
 
-Em outro terminal:
+Em outro terminal, abra o cliente:
 
 ```bash
 cd apps/client
@@ -20,83 +52,19 @@ flutter pub get
 flutter run -d linux
 ```
 
-Na primeira conexão, crie o administrador no computador do servidor. Não existe senha padrão. Depois, em **Contas e acessos**, cadastre administração, secretaria, coordenação, professores, grêmio, alunos e responsáveis. Os dois últimos recebem vínculos explícitos com as pastas dos alunos. Contas podem ser desativadas, senhas redefinidas e sessões revogadas. O cliente solicita nova entrada ao ser reiniciado; não grava senhas nem tokens em preferências.
+No Windows, use `-d windows`. Para a Web a partir do código, execute `flutter build web --no-web-resources-cdn` no cliente e reinicie o servidor com `--web ../client/build/web`. O endpoint `/health` identifica a instância. Use `--port` para mudar a porta e `--host 0.0.0.0` para aceitar conexões na rede. Para abrir a demonstração pelo terminal, acrescente `--test --port 8081` ao comando do servidor e conecte em `http://127.0.0.1:8081`.
 
-O servidor escuta `0.0.0.0:8080` por padrão (LAN); o cliente local usa `127.0.0.1:8080`. `/health` verifica disponibilidade e informa os endereços da instalação. Aceita `--data`/`DPAD_DATA`, `--port`, `--host` e `--web`. Banco e documentos ficam em `<data>/database.sqlite` e `<data>/files/`, fora dos builds. Para restringir a esta máquina, use `--host 127.0.0.1` ou `DPAD_HOST=127.0.0.1`. Para dados institucionais, HTTPS, backup/restauração e revisão de acesso ainda são necessários.
+## Dados e manutenção
 
-## Organização e uso
+O diretório indicado por `--data` contém `database.sqlite`, `files/` e `backups/`. Na hospedagem pelo desktop, o diretório fica em `papel-digital` dentro da pasta de suporte do aplicativo. A instância de testes usa um diretório separado com sufixo `.test`.
 
-1. Crie **modelos de pasta**: documentos e informações exigidas, sem listas fixas aplicadas a todos. O JSON `assets/templates/pasta-escolar.json` é um exemplo importável e editável, baseado na lista informada pela escola.
-2. Cadastre **curso e modalidade**, opcionalmente com modelo documental padrão.
-3. Cadastre **turmas** por curso, ano, período, etapa, turno e capacidade. A lateral agrupa curso → período → turma, com filtro de ano.
-4. Cadastre o aluno selecionando uma turma existente e o modelo. A pasta e a matrícula em análise são criadas na mesma transação.
-5. Receba e confira documentos. A ativação considera dados exigidos, documentos e vagas; uma exceção documental exige justificativa registrada. Mudar turma, transferir, cancelar e encerrar o período preserva histórico. A renovação abre matrícula em outro período, reutilizando a pasta. Exigências adicionais do modelo do curso são somadas à pasta ao abrir outra matrícula.
-6. Em **Organização acadêmica**, cadastre disciplinas e componentes por curso/fase, com carga horária e duração da hora-aula. Complete os dados profissionais dos professores (a conta é criada pela administração). Configure **diários** selecionando componente da matriz e docente. Registre conteúdo, quantidade de aulas e frequência; envie para revisão e publique. Alunos e responsáveis veem somente os próprios registros de frequência publicados. Em **Avaliações e notas**, lance notas da turma, envie e publique após conferência. **Boletim e frequência**, na pasta do aluno, apresenta somente os registros publicados e permite exportar PDF. Ausência e dispensa não viram zero automaticamente.
-7. Em **Horários**, adicione blocos com vigência e sala; conflitos de turma, professor e sala são bloqueados. Na pasta do aluno, **Boletim e frequência → Frequência** permite justificar uma falta publicada; a coordenação analisa na turma. Deferir preserva a falta, sem abono automático.
-8. Solicitações podem ser abertas na pasta, com anexos existentes ou importados. O setor inicia, solicita complemento, encaminha e conclui com histórico. Reenvios da mesma operação não duplicam pedidos.
+Em **Servidor → Manutenção**, a administração edita o nome da instituição, define o modelo de pasta padrão, cria e inspeciona backups e consulta o histórico de auditoria. A restauração guarda uma cópia da instalação anterior. Para repor a demonstração, selecione **Banco fictício incluído** na lista de backups da instância de testes.
 
-PDF, JPEG, PNG e WebP têm limite de 30 MB. A digitalização recorta, gira e organiza imagens em PDF e preserva os originais. PDFs abrem em visualizador real. Modelos alterados valem para novos cadastros; na pasta existente, **Aplicar modelo** soma exigências sem apagar arquivos ou dados. O **Arquivo de documentos** permite navegar, importar e organizar documentos administrativos em pastas e subpastas.
+## Verificar e empacotar
 
-Os menus **Configurações** e **Servidor** ficam no topo. Avisos ficam no ícone **Atividade**, sem Snackbar ou faixa dedicada. Campos têm ajuda no ícone “i”; datas inserem as barras durante a digitação. Municípios/UF usam catálogo local da [API do IBGE](https://servicodados.ibge.gov.br/api/docs/localidades), pesquisável sem internet; atualize o recurso com `python3 tools/update-localities.py`. A lateral pode ser recolhida; a largura do painel de detalhes é ajustável e salva.
+- Em `apps/server`, execute `dart analyze` e `dart test`. Em `apps/client`, execute `flutter analyze`.
+- Na raiz, `python3 tools/test-client.py` executa os testes do cliente no Linux com servidor e armazenamento temporários. `python3 tools/smoke-server.py` verifica os builds do servidor e da Web com instalação, documentos, persistência, backup e restauração reais.
+- O servidor pode ser compilado sozinho em `apps/server` com `dart build cli --target bin/dPad_server.dart -o build/server`. O binário fica em `build/server/bundle/bin/`.
+- Os scripts em [tools/build](tools/build) montam os pacotes. A [CI](https://github.com/anyarqx/dPad/actions/workflows/release.yml) compila Linux, Windows, Android e Web. Tags `Demo-rcN` publicam uma prévia somente depois que os testes e os quatro builds terminam. O APK da prévia é de laboratório. A assinatura de distribuição é opcional nas execuções manuais.
 
-## Builds
-
-```bash
-./tools/build-linux.sh
-apps/client/build/linux/x64/release/bundle/papel_digital
-```
-
-Distribua o `bundle` inteiro. **Hospedar nesta máquina** utiliza o mesmo servidor do modo independente e encerra o processo controlado ao fechar a janela. A logo original fica em `assets/logo.svg`; os arquivos derivados do cliente e os ícones podem ser atualizados com `python3 tools/generate-icons.py` (rsvg-convert e Pillow).
-
-Servidor independente:
-
-```bash
-cd apps/server
-dart build cli --target bin/dPad_server.dart -o build/server
-build/server/bundle/bin/dPad_server --data ../../data
-```
-
-Preserve `bundle/bin` e `bundle/lib`, incluindo os assets nativos do SQLite. Windows usa `tools/build-windows.ps1` em PowerShell, Flutter e Visual Studio com C++. O script verifica o servidor empacotado e gera `dist/DoPapelAoDigital-windows-x64.zip`, com o .exe, DLLs, assets e servidor. O workflow manual `.github/workflows/build-windows.yml` prepara um runner Windows; não foi executado neste ambiente Linux.
-
-Android, como cliente do servidor:
-
-```bash
-./tools/build-android.sh debug
-```
-
-APK: `apps/client/build/app/outputs/flutter-apk/app-debug.apk`. Selecione a conexão da escola; `localhost` no celular é o próprio aparelho. No emulador Android, `10.0.2.2` aponta para o computador hospedeiro. HTTP é permitido somente na versão de laboratório/debug. Release exige HTTPS e assinatura própria em `apps/client/android/key.properties`; esse arquivo e as chaves não entram no Git. O aplicativo não hospeda o servidor no Android.
-
-Web: em `apps/client`, execute `flutter build web`. Sirva com `--web ../client/build/web` no servidor. A mesma origem é o padrão; desenvolvimento em outra origem requer `--cors-origin` explícito.
-
-## Testes
-
-```bash
-cd apps/server
-dart format --output=none --set-exit-if-changed lib bin test
-dart analyze
-dart test --concurrency=2
-cd ../client
-flutter analyze
-flutter test
-```
-
-`python3 tools/test-client.py` na raiz também executa as telas Linux com preferências reais isoladas. `DPAD_SCREENSHOT_DIR=/tmp/dpad-review python3 tools/test-client.py` gera capturas. Os testes usam HTTP, SQLite e arquivos reais; incluem contas, autorização, curso/turma, modelos, matrículas, diário, notas, publicação, justificativas, horários, solicitações, PDF, temas, escalas fracionárias e regressão de `Overlay` da janela.
-
-Após os builds, `python3 tools/smoke-server.py` verifica o servidor compilado, o cliente Web e a persistência após reinício.
-
-## Recriar dados de desenvolvimento
-
-O esquema permanece inicial, sem migrações incrementais. Quando houver incompatibilidade, pare a instalação e recrie **explicitamente** o diretório desejado:
-
-```bash
-cd apps/server
-dart run bin/dPad_server.dart --data ../../data --reset-data RECRIAR
-```
-
-Isso apaga banco e documentos desse diretório. Um reinício comum não apaga nada. Depois de alterar `schema.drift`, regenere com `dart run build_runner build`.
-
-`--demo`, somente em diretório separado com dados fictícios, mantém os perfis de demonstração usados pelos testes antigos. Esse modo aceita troca de perfil e não deve ser confundido com autenticação. O modo normal exige conta e senha; o cabeçalho `X-Profile` não concede acesso.
-
-Pesquisa sobre EETEPA Santarém, cronograma, docentes públicos e decisões de UX: [docs/contexto-escolar.md](docs/contexto-escolar.md). Limites e próximos passos: [docs/next-cycle.md](docs/next-cycle.md). O boletim é de acompanhamento, sem cálculo institucional de aprovação/recuperação.
-
-Revisão visual, diagnóstico e sequência da próxima etapa: [revisao-ux-ui-2026-11.md](docs/revisao-ux-ui-2026-11.md).
+Código sob a [licença MIT](LICENSE).

@@ -2,12 +2,13 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../shared/api.dart';
 import '../../shared/widgets.dart';
+import '../../shared/search_picker.dart';
 
 class AcademicField {
   final String keyName, label;
   final String? tip, hint;
   final int lines;
-  final bool integer;
+  final bool integer, multiple;
   final Map<String, String>? options;
   const AcademicField(
     this.keyName,
@@ -16,6 +17,7 @@ class AcademicField {
     this.hint,
     this.lines = 1,
     this.integer = false,
+    this.multiple = false,
     this.options,
   });
 }
@@ -71,11 +73,35 @@ class _AcademicEditorState extends State<_AcademicEditor> {
       ),
   };
   late final choices = {
-    for (final f in widget.fields.where((f) => f.options != null))
+    for (final f in widget.fields.where(
+      (f) => f.options != null && !f.multiple,
+    ))
       f.keyName: f.options!.containsKey(widget.initial[f.keyName]?.toString())
           ? widget.initial[f.keyName].toString()
-          : f.options!.keys.firstOrNull ?? '',
+          : f.options!.length == 1
+          ? f.options!.keys.single
+          : null,
   };
+  late final selected = {
+    for (final f in widget.fields.where((f) => f.multiple))
+      f.keyName: Set<String>.from(widget.initial[f.keyName] as List? ?? []),
+  };
+
+  Future<void> chooseMany(AcademicField field) async {
+    final result = await pickMany(
+      context,
+      title: field.label,
+      choices: [
+        for (final entry in field.options!.entries)
+          SearchChoice(entry.key, entry.value),
+      ],
+      selected: selected[field.keyName]!,
+    );
+    if (result != null && mounted) {
+      setState(() => selected[field.keyName] = result);
+    }
+  }
+
   bool saving = false;
   String? error;
   @override
@@ -98,9 +124,16 @@ class _AcademicEditorState extends State<_AcademicEditor> {
           'revision': widget.initial['revision'],
       };
       for (final f in widget.fields) {
+        if (f.multiple) {
+          body[f.keyName] = selected[f.keyName]!.toList();
+          continue;
+        }
         final value = f.options == null
             ? controllers[f.keyName]!.text
             : choices[f.keyName];
+        if (f.options != null && value == null) {
+          throw FormatException('Selecione uma opção em ${f.label}.');
+        }
         if (f.integer) {
           final parsed = int.tryParse(value ?? '');
           if (parsed == null) {
@@ -133,7 +166,27 @@ class _AcademicEditorState extends State<_AcademicEditor> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             for (final f in widget.fields)
-              if (f.options == null)
+              if (f.multiple)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton(
+                      onPressed: saving || f.options!.isEmpty
+                          ? null
+                          : () => chooseMany(f),
+                      child: Text(
+                        selected[f.keyName]!.isEmpty
+                            ? 'Selecionar disciplinas'
+                            : selected[f.keyName]!
+                                  .map((id) => f.options![id])
+                                  .whereType<String>()
+                                  .join(', '),
+                      ),
+                    ),
+                  ),
+                )
+              else if (f.options == null)
                 field(
                   f.label,
                   controllers[f.keyName]!,

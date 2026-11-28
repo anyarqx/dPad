@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'journals.dart';
 import 'academic_report.dart';
 import 'school.dart';
@@ -43,10 +45,43 @@ class Academics {
       'components': await s.db.rows(
         'SELECT c.*,s.name AS subject_name,s.code,k.name AS course_name FROM course_components c JOIN subjects s ON s.id=c.subject JOIN courses k ON k.id=c.course ORDER BY k.name,c.phase,s.name COLLATE NOCASE',
       ),
-      'teachers': await s.db.rows(
-        "SELECT u.id,u.name,p.staff_code,p.qualification,p.phone,p.email,coalesce(p.revision,0) AS revision,(SELECT count(*) FROM journals j WHERE j.teacher=u.id) AS journals FROM users u JOIN credentials c ON c.user=u.id AND c.enabled=1 LEFT JOIN teacher_profiles p ON p.user=u.id WHERE u.role='professor' ORDER BY u.name COLLATE NOCASE",
-      ),
+      'teachers': await teachers(u),
     };
+  }
+
+  Future<List<Map<String, dynamic>>> teachers(Map u) async {
+    requireConfiguration(u);
+    final rows = await s.db.rows("""
+      SELECT u.id,u.name,p.staff_code,p.qualification,p.phone,p.email,
+        coalesce(p.revision,0) AS revision,c.login,c.enabled AS access_enabled,
+        (SELECT count(DISTINCT t.journal) FROM journal_teachers t WHERE t.teacher=u.id) AS journals
+      FROM users u LEFT JOIN credentials c ON c.user=u.id
+      LEFT JOIN teacher_profiles p ON p.user=u.id
+      WHERE u.role='professor' ORDER BY u.name COLLATE NOCASE
+      """);
+    final subjects = <String, List<String>>{};
+    for (final link in await s.db.rows(
+      'SELECT teacher,subject FROM teacher_subjects',
+    )) {
+      subjects.putIfAbsent(link['teacher'], () => []).add(link['subject']);
+    }
+    return [
+      for (final row in rows)
+        {...row, 'subjects': subjects[row['id']] ?? <String>[]},
+    ];
+  }
+
+  Future<String> createTeacher(Map u, Map b) async {
+    requireConfiguration(u);
+    final id = uuid.v4();
+    await s.db.transaction(() async {
+      await s.db.exec("INSERT INTO users VALUES(?,?,'professor',NULL)", [
+        id,
+        s.text(b, 'name', max: 180),
+      ]);
+      await saveTeacher(u, id, {...b, 'revision': 0});
+    });
+    return id;
   }
 
   Future<String> saveSubject(Map u, Map b, {String? id}) async {
@@ -88,6 +123,7 @@ class Academics {
           'INSERT INTO course_components(id,course,phase,subject,hours,lesson_minutes) VALUES(?,?,?,?,?,?)',
           [created, course['id'], phase, subject['id'], hours, minutes],
         );
+        await prepareJournals(course['id'], phase);
         return created;
       }
       final old = await s.one('course_components', id);
@@ -104,15 +140,25 @@ class Academics {
         'UPDATE course_components SET course=?,phase=?,subject=?,hours=?,lesson_minutes=?,revision=revision+1 WHERE id=?',
         [course['id'], phase, subject['id'], hours, minutes, id],
       );
+      await prepareJournals(course['id'], phase);
       return id;
     });
+  }
+
+  Future<void> prepareJournals(String course, String phase) async {
+    for (final group in await s.db.rows(
+      'SELECT id FROM class_groups WHERE course=? AND grade=? COLLATE NOCASE AND archived=0',
+      [course, phase],
+    )) {
+      await school.syncMatrix(group['id']);
+    }
   }
 
   Future<void> saveTeacher(Map u, String id, Map b) async {
     requireConfiguration(u);
     final teacher = await s.one('users', id);
     if (teacher['role'] != 'professor')
-      throw ApiError(400, 'Selecione uma conta de professor.');
+      throw ApiError(400, 'Selecione um cadastro de professor.');
     await s.db.transaction(() async {
       final old = await s.db.rows(
         'SELECT * FROM teacher_profiles WHERE user=?',
@@ -124,6 +170,28 @@ class Academics {
         await s.db.exec('INSERT INTO teacher_profiles(user) VALUES(?)', [id]);
       } else {
         s.revision(b, old.single);
+      }
+      if (b.containsKey('name')) {
+        await s.db.exec('UPDATE users SET name=? WHERE id=?', [
+          s.text(b, 'name', max: 180),
+          id,
+        ]);
+      }
+      if (b.containsKey('subjects')) {
+        final subjects = b['subjects'];
+        if (subjects is! List ||
+            subjects.length > 100 ||
+            subjects.any((subject) => subject is! String)) {
+          throw ApiError(400, 'Selecione disciplinas cadastradas.');
+        }
+        await s.db.exec('DELETE FROM teacher_subjects WHERE teacher=?', [id]);
+        for (final subject in subjects.toSet()) {
+          await s.one('subjects', subject);
+          await s.db.exec('INSERT INTO teacher_subjects VALUES(?,?)', [
+            id,
+            subject,
+          ]);
+        }
       }
       final code = s.optional(b, 'staff_code', max: 80);
       await s.db.exec(
@@ -143,25 +211,41 @@ class Academics {
     if (!await school.canReadClass(u, await s.one('class_groups', group)))
       throw ApiError(403, 'Turma sem permissão.');
     return s.db.rows(
-      'SELECT t.*,j.subject,j.class_group,j.teacher,u.name AS teacher_name,c.phase FROM timetable_slots t JOIN journals j ON j.id=t.journal JOIN users u ON u.id=j.teacher LEFT JOIN course_components c ON c.id=j.component WHERE j.class_group=? ORDER BY t.weekday,t.start_minute,t.valid_from',
+      "SELECT t.*,j.subject,j.component,j.class_group,coalesce((SELECT group_concat(name,', ') FROM (SELECT DISTINCT u.name FROM journal_teachers a JOIN users u ON u.id=a.teacher WHERE a.journal=j.id AND a.valid_from<=t.valid_to AND a.valid_to>=t.valid_from ORDER BY u.name)),'Não atribuído') AS teacher_name,c.phase FROM timetable_slots t JOIN journals j ON j.id=t.journal JOIN course_components c ON c.id=j.component WHERE j.class_group=? ORDER BY t.weekday,t.start_minute,t.valid_from",
       [group],
     );
   }
 
-  Future<String> saveSlot(Map u, Map b, {String? id}) async {
+  Future<String> saveSlot(
+    Map u,
+    Map b, {
+    String? id,
+    bool checkOnly = false,
+  }) async {
     requireConfiguration(u);
-    final j = await journals.journal(u, s.text(b, 'journal')),
-        group = await s.one(
-          'class_groups',
-          (await s.one('journals', s.text(b, 'journal')))['class_group'],
-        );
+    final j = await journals.journal(u, s.text(b, 'journal'));
+    final group = await s.one('class_groups', j['class_group']);
     if (group['archived'] == 1) throw ApiError(409, 'A turma está arquivada.');
+    if (id == null) {
+      final component = await s.one('course_components', j['component']);
+      if (component['course'] != group['course'] ||
+          (component['phase'] as String).toLowerCase() !=
+              (group['grade'] as String).toLowerCase()) {
+        throw ApiError(400, 'O componente não pertence à fase atual da turma.');
+      }
+    }
     final weekday = school.integer(b, 'weekday', 1, 7),
         start = school.integer(b, 'start_minute', 0, 1439),
         end = school.integer(b, 'end_minute', 1, 1440);
     final from = isoDate(b, 'valid_from'),
         to = isoDate(b, 'valid_to'),
         room = s.optional(b, 'room', max: 80);
+    final teachers = b['teacher_ids'] ?? const [];
+    if (teachers is! List ||
+        teachers.length > 12 ||
+        teachers.any((value) => value is! String)) {
+      throw ApiError(400, 'Selecione docentes válidos.');
+    }
     if (end <= start ||
         to.compareTo(from) < 0 ||
         DateTime.parse(from).year != group['school_year'] ||
@@ -175,43 +259,72 @@ class Academics {
       if (id != null) {
         final old = await s.one('timetable_slots', id);
         s.revision(b, old);
-        if (old['journal'] != j['id'])
-          throw ApiError(400, 'O horário pertence a outro diário.');
+        final previous = await s.one('journals', old['journal']);
+        if (previous['class_group'] != group['id'])
+          throw ApiError(400, 'O horário pertence a outra turma.');
       }
+      bool containsWeekday(String first, String last) {
+        final date = DateTime.parse(first);
+        return !date
+            .add(Duration(days: (weekday - date.weekday + 7) % 7))
+            .isAfter(DateTime.parse(last));
+      }
+
       final overlaps = await s.db.rows(
-        'SELECT t.id FROM timetable_slots t JOIN journals j ON j.id=t.journal WHERE t.id<>? AND t.weekday=? AND t.start_minute<? AND t.end_minute>? AND t.valid_from<=? AND t.valid_to>=? AND (j.class_group=? OR j.teacher=? OR (?<>? AND t.room=? COLLATE NOCASE))',
-        [
-          id ?? '',
-          weekday,
-          end,
-          start,
-          to,
-          from,
-          group['id'],
-          j['teacher'],
-          room,
-          '',
-          room,
-        ],
+        """SELECT t.*,j.class_group,j.subject,g.name AS class_name
+        FROM timetable_slots t JOIN journals j ON j.id=t.journal
+        JOIN class_groups g ON g.id=j.class_group
+        WHERE t.id<>? AND t.weekday=? AND t.start_minute<? AND t.end_minute>?
+          AND t.valid_from<=? AND t.valid_to>=?""",
+        [id ?? '', weekday, end, start, to, from],
       );
-      for (final hit in overlaps) {
-        final other = await s.one('timetable_slots', hit['id']);
+      for (final other in overlaps) {
         final lo = from.compareTo(other['valid_from']) > 0
             ? from
             : other['valid_from'] as String;
         final hi = to.compareTo(other['valid_to']) < 0
             ? to
             : other['valid_to'] as String;
-        final d = DateTime.parse(lo);
-        if (!d
-            .add(Duration(days: (weekday - d.weekday + 7) % 7))
-            .isAfter(DateTime.parse(hi))) {
+        if (!containsWeekday(lo, hi)) continue;
+        final sameClass = other['class_group'] == group['id'];
+        final sameRoom =
+            room.isNotEmpty &&
+            room.toLowerCase() == (other['room'] as String).toLowerCase();
+        final teacherRanges = sameClass || sameRoom
+            ? const <Map<String, dynamic>>[]
+            : await s.db.rows(
+                """WITH proposed AS (
+          SELECT teacher,valid_from,valid_to FROM journal_teachers WHERE journal=?
+          UNION ALL SELECT value,?,? FROM json_each(?)
+          )
+          SELECT max(a.valid_from,b.valid_from,?) AS first,min(a.valid_to,b.valid_to,?) AS last
+          FROM proposed a JOIN journal_teachers b ON a.teacher=b.teacher
+          WHERE b.journal=?""",
+                [
+                  j['id'],
+                  from,
+                  to,
+                  jsonEncode(teachers),
+                  lo,
+                  hi,
+                  other['journal'],
+                ],
+              );
+        final sameTeacher = teacherRanges.any(
+          (r) => containsWeekday(r['first'], r['last']),
+        );
+        if (sameClass || sameRoom || sameTeacher) {
           throw ApiError(
             409,
-            'Conflito de horário: turma, professor ou sala já ocupados nessa vigência.',
+            'Conflito de horário: ${sameClass
+                ? 'turma'
+                : sameRoom
+                ? 'sala'
+                : 'professor'} já ocupado em ${other['class_name']} · ${other['subject']} (${other['valid_from']} a ${other['valid_to']}).',
           );
         }
       }
+      if (checkOnly) return id ?? '';
       final created = id ?? uuid.v4();
       if (id == null) {
         await s.db.exec(
@@ -220,8 +333,8 @@ class Academics {
         );
       } else {
         await s.db.exec(
-          'UPDATE timetable_slots SET weekday=?,start_minute=?,end_minute=?,valid_from=?,valid_to=?,room=?,revision=revision+1 WHERE id=?',
-          [weekday, start, end, from, to, room, id],
+          'UPDATE timetable_slots SET journal=?,weekday=?,start_minute=?,end_minute=?,valid_from=?,valid_to=?,room=?,revision=revision+1 WHERE id=?',
+          [j['id'], weekday, start, end, from, to, room, id],
         );
       }
       return created;
@@ -298,6 +411,15 @@ class Academics {
         400,
         'A avaliação deve ter ocorrido dentro do ano letivo.',
       );
+    if (u['role'] == 'professor' &&
+        !(j['teachers'] as List).any(
+          (t) =>
+              t['teacher'] == u['id'] &&
+              t['valid_from'].compareTo(held) <= 0 &&
+              t['valid_to'].compareTo(held) >= 0,
+        )) {
+      throw ApiError(403, 'A avaliação está fora da sua atribuição no diário.');
+    }
     final grades = b['grades'];
     if (grades is! List || grades.any((g) => g is! Map))
       throw ApiError(400, 'Lista de notas inválida.');
@@ -441,7 +563,7 @@ class Academics {
       [student],
     );
     final attendance = await s.db.rows(
-      "SELECT j.id AS journal,j.subject,l.date,l.units,a.status,a.enrollment,l.id AS lesson,c.name AS class_name,e.school_year FROM attendance a JOIN lessons l ON l.id=a.lesson JOIN journals j ON j.id=l.journal JOIN enrollments e ON e.id=a.enrollment JOIN class_groups c ON c.id=j.class_group WHERE e.student=? AND l.state='Publicado' ORDER BY l.date DESC",
+      "SELECT j.id AS journal,j.subject,l.date,l.units,l.attendance_mode,a.absences,a.status,a.enrollment,l.id AS lesson,c.name AS class_name,e.school_year FROM attendance a JOIN lessons l ON l.id=a.lesson JOIN journals j ON j.id=l.journal JOIN enrollments e ON e.id=a.enrollment JOIN class_groups c ON c.id=j.class_group WHERE e.student=? AND l.state='Publicado' ORDER BY l.date DESC",
       [student],
     );
     return {

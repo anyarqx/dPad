@@ -23,7 +23,7 @@ extension _Dialogs on _WorkspaceState {
           for (final item in person['requirements']) item['type'] as String,
         ]);
       } catch (e) {
-        if (mounted) feedback(context, e);
+        if (mounted) feedbackError(context, e);
       }
     }
     if (!mounted) {
@@ -121,7 +121,7 @@ extension _Dialogs on _WorkspaceState {
                         refresh();
                         if (c.mounted) Navigator.pop(c);
                       } catch (e) {
-                        if (c.mounted) feedback(c, e);
+                        if (c.mounted) feedbackError(c, e);
                       } finally {
                         if (c.mounted) set(() => saving = false);
                       }
@@ -193,7 +193,7 @@ extension _Dialogs on _WorkspaceState {
                         refresh();
                         if (c.mounted) Navigator.pop(c);
                       } catch (e) {
-                        if (c.mounted) feedback(c, e);
+                        if (c.mounted) feedbackError(c, e);
                       } finally {
                         if (c.mounted) set(() => saving = false);
                       }
@@ -208,157 +208,191 @@ extension _Dialogs on _WorkspaceState {
   }
 
   Future<void> attachForm(JsonMap data, JsonMap r) async {
-    final docs = List<JsonMap>.from(data['documents']);
-    String? id = docs.firstOrNull?['id'];
-    await showEditorDialog(
-      context: context,
-      builder: (_) => StatefulBuilder(
-        builder: (c, set) => AlertDialog(
-          title: const Text('Associar documento'),
-          content: SizedBox(
-            width: 440,
-            child: selector(
-              'Documento existente',
-              id,
-              docs
-                  .map(
-                    (d) => DropdownMenuItem(
-                      value: d['id'] as String,
-                      child: Text(d['name']),
-                    ),
-                  )
-                  .toList(),
-              (v) => set(() => id = v),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(c),
-              child: const Text('Cancelar'),
-            ),
-            button(
-              'Associar',
-              id == null
-                  ? null
-                  : () async {
-                      try {
-                        await api.send(
-                          'POST',
-                          'requests/${r['id']}/documents',
-                          {'document': id},
-                        );
-                        await choose(r, 'request');
-                        refresh();
-                        if (c.mounted) Navigator.pop(c);
-                      } catch (e) {
-                        if (c.mounted) feedback(c, e);
-                      }
-                    },
-              primary: true,
-            ),
-          ],
-        ),
-      ),
+    final already = (r['documents'] as List? ?? []).map((d) => d['id']).toSet();
+    final docs = List<JsonMap>.from(data['documents'])
+        .where((d) => !already.contains(d['id']))
+        .toList();
+    final ids = await pickMany(
+      context,
+      title: 'Associar documentos',
+      choices: [
+        for (final d in docs)
+          SearchChoice(d['id'], d['name'], description: d['type']),
+      ],
     );
+    if (ids == null || ids.isEmpty || !mounted) return;
+    await run(() async {
+      await api.send('POST', 'bulk', {
+        'resource': 'documents',
+        'action': 'attach',
+        'items': [
+          for (final d in docs.where((d) => ids.contains(d['id'])))
+            {'id': d['id'], 'revision': d['revision']},
+        ],
+        'fields': {'request': r['id']},
+      });
+      await choose(r, 'request');
+    });
   }
 
-  Future<void> connection() async {
+  Future<void> connectHosted(String value, {required bool testMode}) async {
+    final port = int.tryParse(value.trim());
+    if (port == null || port < 1 || port > 65535) {
+      throw const FormatException('Informe uma porta entre 1 e 65535.');
+    }
+    final local = await host(port: port, testMode: testMode);
+    await connect(local.toString());
+    await preferences.setInt(testMode ? 'demoPort' : 'hostPort', local.port);
+  }
+
+  Future<void> connect(String value) async {
+    final previous = api.base;
+    await api.health(value);
+    await preferences.setString('api', api.base);
+    if (previous != api.base) await preferences.remove('profile');
+    if (!mounted) return;
+    if (previous != api.base) {
+      drafts.clear();
+      go('students');
+    }
+    refresh();
+  }
+
+  Future<void> connection({bool hostHere = false}) async {
+    if (connectionOpen) return;
+    connectionOpen = true;
+    const existing = 'Servidor existente', local = 'Este computador';
     final address = TextEditingController(text: api.base);
-    bool testing = false;
+    final port = TextEditingController();
+    bool testMode = false, testing = false;
     String? error;
-    await showEditorDialog(
-      barrierDismissible: false,
-      context: context,
-      builder: (_) => StatefulBuilder(
-        builder: (c, set) => AlertDialog(
-          title: const Text('Conexão e hospedagem'),
-          content: SizedBox(
-            width: 480,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                field('Endereço do servidor', address),
-                Text(
-                  canHost
-                      ? 'Hospedagem local: 127.0.0.1:8080. Encerrar o aplicativo também encerra o servidor que ele iniciou.'
-                      : 'Informe o endereço da instalação da escola. No celular, localhost aponta para o próprio aparelho.',
-                  style: const TextStyle(fontSize: 12),
-                ),
-                if (error != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 12),
-                    child: Text(
-                      error!,
-                      style: TextStyle(color: Theme.of(c).colorScheme.error),
+    String section = canHost && hostHere ? local : existing;
+    void updatePort() => port.text =
+        (preferences.getInt(testMode ? 'demoPort' : 'hostPort') ??
+                (testMode ? 8081 : 8080))
+            .toString();
+    updatePort();
+    try {
+      await showEditorDialog<void>(
+        barrierDismissible: false,
+        context: context,
+        builder: (_) => StatefulBuilder(
+          builder: (c, set) {
+            final hosting = section == local;
+            Future<void> submit() async {
+              if (testing) return;
+              set(() {
+                testing = true;
+                error = null;
+              });
+              try {
+                if (hosting) {
+                  await connectHosted(port.text, testMode: testMode);
+                } else {
+                  await connect(address.text);
+                }
+                if (c.mounted) Navigator.pop(c);
+              } catch (e) {
+                if (c.mounted) set(() => error = e.toString());
+              } finally {
+                if (c.mounted) set(() => testing = false);
+              }
+            }
+
+            return PopScope(
+              canPop: !testing,
+              child: AlertDialog(
+                title: const Text('Conexão e hospedagem'),
+                content: SizedBox(
+                  width: 400,
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (canHost) ...[
+                          IgnorePointer(
+                            ignoring: testing,
+                            child: SectionTabs(
+                              items: const [existing, local],
+                              value: section,
+                              onChanged: (value) => set(() {
+                                section = value;
+                                error = null;
+                              }),
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                        ],
+                        if (hosting) ...[
+                          field(
+                            'Porta local',
+                            port,
+                            kind: FieldKind.integer,
+                            enabled: !testing,
+                            onSubmitted: (_) => submit(),
+                          ),
+                          CheckboxListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text('Usar dados fictícios'),
+                            subtitle: const Text(
+                              'Abre uma instalação separada, acessível neste computador.',
+                            ),
+                            value: testMode,
+                            onChanged: testing
+                                ? null
+                                : (value) => set(() {
+                                    testMode = value ?? false;
+                                    error = null;
+                                    updatePort();
+                                  }),
+                          ),
+                        ] else
+                          field(
+                            'Endereço do servidor',
+                            address,
+                            hint: 'https://instituicao.exemplo.br',
+                            keyboardType: TextInputType.url,
+                            enabled: !testing,
+                            onSubmitted: (_) => submit(),
+                          ),
+                        if (error != null)
+                          Text(
+                            error!,
+                            style: TextStyle(
+                              color: Theme.of(c).colorScheme.error,
+                            ),
+                            semanticsLabel: 'Falha na conexão. ${error!}',
+                          ),
+                      ],
                     ),
                   ),
-                if (testing)
-                  const Padding(
-                    padding: EdgeInsets.all(12),
-                    child: LinearProgressIndicator(),
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: testing ? null : () => Navigator.pop(c),
+                    child: const Text('Fechar'),
                   ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: testing ? null : () => Navigator.pop(c),
-              child: const Text('Fechar'),
-            ),
-            if (canHost)
-              button(
-                'Hospedar nesta máquina',
-                testing
-                    ? null
-                    : () async {
-                        set(() {
-                          testing = true;
-                          error = null;
-                        });
-                        try {
-                          await host();
-                          await api.health('http://127.0.0.1:8080');
-                          await preferences.setString('api', api.base);
-                          refresh();
-                          if (c.mounted) Navigator.pop(c);
-                        } catch (e) {
-                          set(() => error = e.toString());
-                        } finally {
-                          if (c.mounted) set(() => testing = false);
-                        }
-                      },
+                  button(
+                    hosting ? 'Hospedar nesta máquina' : 'Testar e conectar',
+                    submit,
+                    primary: true,
+                    loading: testing,
+                  ),
+                ],
               ),
-            button(
-              'Testar e conectar',
-              testing
-                  ? null
-                  : () async {
-                      set(() {
-                        testing = true;
-                        error = null;
-                      });
-                      try {
-                        await api.health(address.text);
-                        await preferences.setString('api', api.base);
-                        refresh();
-                        if (c.mounted) Navigator.pop(c);
-                      } catch (e) {
-                        set(() => error = e.toString());
-                      } finally {
-                        if (c.mounted) set(() => testing = false);
-                      }
-                    },
-              primary: true,
-            ),
-          ],
+            );
+          },
         ),
-      ),
-    );
-    address.dispose();
+      );
+    } finally {
+      connectionOpen = false;
+      address.dispose();
+      port.dispose();
+    }
   }
 
-  Future<void> settings(JsonMap? data) async {
+  Future<void> settings() async {
     await showEditorDialog(
       context: context,
       builder: (_) => ValueListenableBuilder(
@@ -413,27 +447,6 @@ extension _Dialogs on _WorkspaceState {
                               );
                             },
                           ),
-                          if (data?['session']?['demo'] == true &&
-                              data?['session']?['user']?['role'] == 'admin')
-                            button('Restaurar dados fictícios', () async {
-                              if (!await confirm(
-                                c,
-                                'Restaurar o banco demonstrativo? Os registros atuais serão removidos.',
-                              )) {
-                                return;
-                              }
-                              try {
-                                await api.send('POST', 'reset', {
-                                  'confirmation': 'RESTAURAR',
-                                });
-                                closeDetails();
-                                go('documents');
-                                refresh();
-                                if (c.mounted) Navigator.pop(c);
-                              } catch (e) {
-                                if (c.mounted) feedback(c, e);
-                              }
-                            }),
                         ],
                       ),
                     ),
@@ -460,7 +473,7 @@ extension _Dialogs on _WorkspaceState {
       info = await api.checkServer(api.base);
       result = 'Servidor disponível';
     } catch (e) {
-      result = 'Falha de conexão: $e';
+      result = e.toString();
     }
     if (!mounted) return;
     await showEditorDialog(
@@ -492,7 +505,7 @@ extension _Dialogs on _WorkspaceState {
                 const SizedBox(height: 12),
                 Text(
                   isHosting
-                      ? 'Hospedagem controlada por este aplicativo.'
+                      ? 'Hospedagem controlada: $hostedAddress. Esta conexão pode apontar para outro servidor.'
                       : 'Conexão a uma instalação existente.',
                 ),
               ],
@@ -518,7 +531,18 @@ extension _Dialogs on _WorkspaceState {
       return;
     }
     await run(() async {
+      final connected = api.base == hostedAddress?.origin;
       await stopHost();
+      if (!mounted) return;
+      if (connected) {
+        api
+          ..token = null
+          ..profile = 'local';
+        await preferences.remove('profile');
+        if (!mounted) return;
+        drafts.clear();
+        go('students');
+      }
       if (mounted) feedback(context, 'Hospedagem encerrada.');
     });
   }
@@ -540,31 +564,19 @@ extension _Dialogs on _WorkspaceState {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  TextField(
-                    controller: old,
-                    obscureText: true,
-                    decoration: const InputDecoration(
-                      labelText: 'Senha atual',
-                      border: OutlineInputBorder(),
-                    ),
+                  field('Senha atual', old, obscure: true, enabled: !busy),
+                  field(
+                    'Nova senha',
+                    password,
+                    obscure: true,
+                    enabled: !busy,
+                    tip: 'Use de 12 a 128 caracteres.',
                   ),
-                  const SizedBox(height: 14),
-                  TextField(
-                    controller: password,
-                    obscureText: true,
-                    decoration: const InputDecoration(
-                      labelText: 'Nova senha (mínimo 12 caracteres)',
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  TextField(
-                    controller: confirmation,
-                    obscureText: true,
-                    decoration: const InputDecoration(
-                      labelText: 'Confirmar nova senha',
-                      border: OutlineInputBorder(),
-                    ),
+                  field(
+                    'Confirmar nova senha',
+                    confirmation,
+                    obscure: true,
+                    enabled: !busy,
                   ),
                   if (error != null)
                     Padding(
@@ -674,7 +686,7 @@ extension _Dialogs on _WorkspaceState {
                 refresh();
                 if (c.mounted) Navigator.pop(c);
               } catch (e) {
-                if (c.mounted) feedback(c, e);
+                if (c.mounted) feedbackError(c, e);
               }
             }, primary: true),
           ],

@@ -1,7 +1,7 @@
 name: dPad
 description: Organização documental e rotinas escolares locais.
 publish_to: none
-version: 0.1.0+1
+version: 0.1.0-rc.3+3
 environment:
   sdk: ^3.13.0
 dependencies:
@@ -38,3 +38,6 @@ flutter:
     - assets/logo.svg
     - assets/app-icon.png
     - assets/data/br-localities.json
+    - assets/data/countries.json
+    - assets/help/
+    - assets/LICENSE

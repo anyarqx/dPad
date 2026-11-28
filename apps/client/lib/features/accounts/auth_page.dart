@@ -37,7 +37,18 @@ class _AuthPageState extends State<AuthPage> {
   }
 
   Future<void> submit() async {
+    if (busy) return;
     final setup = widget.status['setupRequired'] == true;
+    if (login.text.trim().isEmpty ||
+        password.text.isEmpty ||
+        (setup && name.text.trim().isEmpty)) {
+      setState(() => error = 'Preencha os campos para continuar.');
+      return;
+    }
+    if (setup && (password.text.length < 12 || password.text.length > 128)) {
+      setState(() => error = 'A senha deve ter entre 12 e 128 caracteres.');
+      return;
+    }
     if (setup && password.text != confirmation.text) {
       setState(() => error = 'As senhas precisam ser iguais.');
       return;
@@ -52,7 +63,7 @@ class _AuthPageState extends State<AuthPage> {
         'login': login.text,
         'password': password.text,
       }, setup: setup);
-      widget.authenticated();
+      if (mounted) widget.authenticated();
     } catch (e) {
       if (mounted) setState(() => error = '$e');
     } finally {
@@ -80,7 +91,7 @@ class _AuthPageState extends State<AuthPage> {
                   ),
                   const SizedBox(height: 24),
                   Text(
-                    setup ? 'Configurar a instalação' : 'Entrar na escola',
+                    setup ? 'Configurar a instalação' : 'Entrar no dPad',
                     style: const TextStyle(
                       fontSize: 24,
                       fontWeight: FontWeight.w600,
@@ -91,51 +102,41 @@ class _AuthPageState extends State<AuthPage> {
                     remoteSetup
                         ? 'O administrador precisa configurar a instalação no computador do servidor antes do primeiro acesso.'
                         : setup
-                        ? 'Crie a conta administrativa. Depois, cadastre as contas da equipe, dos alunos e dos responsáveis.'
+                        ? 'Crie a primeira conta administrativa. A senha deve ter de 12 a 128 caracteres.'
                         : 'Use a conta cadastrada pela administração.',
                     style: const TextStyle(fontSize: 13, height: 1.6),
                   ),
                   const SizedBox(height: 24),
                   if (!remoteSetup) ...[
-                    if (setup) field('Nome do administrador', name),
-                    TextField(
-                      controller: login,
-                      decoration: const InputDecoration(
-                        labelText: 'Usuário',
-                        border: OutlineInputBorder(),
-                      ),
-                      autocorrect: false,
-                      enableSuggestions: false,
+                    if (setup)
+                      field('Nome do administrador', name, enabled: !busy),
+                    field(
+                      'Usuário',
+                      login,
+                      enabled: !busy,
                       autofillHints: const [AutofillHints.username],
                     ),
-                    const SizedBox(height: 16),
-                    TextField(
-                      controller: password,
-                      obscureText: true,
-                      decoration: InputDecoration(
-                        labelText: setup
-                            ? 'Senha (mínimo 12 caracteres)'
-                            : 'Senha',
-                        border: const OutlineInputBorder(),
-                      ),
+                    field(
+                      'Senha',
+                      password,
+                      obscure: true,
+                      enabled: !busy,
+                      tip: setup ? 'Use de 12 a 128 caracteres.' : null,
                       autofillHints: [
                         setup
                             ? AutofillHints.newPassword
                             : AutofillHints.password,
                       ],
-                      onSubmitted: (_) => busy ? null : submit(),
+                      onSubmitted: setup ? null : (_) => submit(),
                     ),
-                    if (setup) ...[
-                      const SizedBox(height: 16),
-                      TextField(
-                        controller: confirmation,
-                        obscureText: true,
-                        decoration: const InputDecoration(
-                          labelText: 'Confirmar senha',
-                          border: OutlineInputBorder(),
-                        ),
+                    if (setup)
+                      field(
+                        'Confirmar senha',
+                        confirmation,
+                        obscure: true,
+                        enabled: !busy,
+                        onSubmitted: (_) => submit(),
                       ),
-                    ],
                     if (error != null || widget.message != null)
                       Padding(
                         padding: const EdgeInsets.only(top: 16),
