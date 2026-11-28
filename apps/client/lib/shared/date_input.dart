@@ -1,6 +1,5 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:forui/forui.dart';
 import 'package:intl/intl.dart';
 
 import 'field_help.dart';
@@ -122,29 +121,41 @@ class _SchoolDateInputState extends State<SchoolDateInput> {
 
   @override
   Widget build(BuildContext c) => Padding(
-    padding: const EdgeInsets.only(bottom: 16),
-    child: FTextField(
-      key: ValueKey('field:${widget.label}'),
-      label: fieldLabel(
-        widget.label.replaceAll(RegExp(r'\s*\((DD/MM/AAAA|AAAA-MM-DD)\)'), ''),
-        widget.tip ?? 'Digite dia, mês e ano. As barras são inseridas automaticamente. Exemplo: 13/04/2026.',
-      ),
-      hint: 'DD/MM/AAAA',
-      enabled: widget.enabled,
-      keyboardType: TextInputType.number,
-      inputFormatters: const [SchoolDateMask()],
-      control: FTextFieldControl.managed(
-        controller: display,
-        onChange: (value) {
-          final date = schoolDate(value.text);
-          writing = true;
-          widget.controller.text = date == null
-              ? value.text
-              : DateFormat(widget.iso ? 'yyyy-MM-dd' : 'dd/MM/yyyy')
-                    .format(date);
-          writing = false;
-        },
-      ),
+    padding: const EdgeInsets.only(bottom: 10),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        fieldLabel(
+          widget.label,
+          widget.tip ??
+              'Digite dia, mês e ano. As barras são inseridas automaticamente.',
+        ),
+        const SizedBox(height: 4),
+        TextField(
+          key: ValueKey('field:${widget.label}'),
+          controller: display,
+          enabled: widget.enabled,
+          decoration: fieldDecoration(
+            c,
+            hint: 'DD/MM/AAAA',
+            enabled: widget.enabled,
+          ),
+          style: Theme.of(c).textTheme.bodyMedium
+              ?.copyWith(color: Theme.of(c).colorScheme.onSurface),
+          keyboardType: TextInputType.number,
+          textInputAction: TextInputAction.next,
+          inputFormatters: const [SchoolDateMask()],
+          onChanged: (value) {
+            final date = schoolDate(value);
+            writing = true;
+            widget.controller.text = date == null
+                ? value
+                : DateFormat(widget.iso ? 'yyyy-MM-dd' : 'dd/MM/yyyy')
+                      .format(date);
+            writing = false;
+          },
+        ),
+      ],
     ),
   );
 }

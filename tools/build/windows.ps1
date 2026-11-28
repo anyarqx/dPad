@@ -19,6 +19,7 @@ $bundle = "$root/apps/client/build/windows/$Architecture/runner/Release"
 if (Test-Path "$bundle/server") { Remove-Item -Recurse -Force "$bundle/server" }
 New-Item -ItemType Directory -Force "$bundle/server", "$root/dist" | Out-Null
 Copy-Item -Recurse -Force "$root/apps/server/build/server/bundle/*" "$bundle/server/"
+Copy-Item -Force "$root/assets/banco-mock.zip" "$bundle/"
 foreach ($file in @('papel_digital.exe','server/bin/dPad_server.exe','flutter_windows.dll','data/flutter_assets/assets/logo.svg')) {
   if (-not (Test-Path "$bundle/$file")) { throw "Arquivo ausente: $file" }
 }

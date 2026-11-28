@@ -176,16 +176,18 @@ void main() {
 
       await load();
       expect(find.text('Nenhum aluno cadastrado'), findsOneWidget);
-      expect(find.byKey(const ValueKey('demo-profile')), findsNothing);
+      expect(find.byKey(const ValueKey('test-profile')), findsNothing);
       expect(find.text('Requerimento demonstrativo.pdf'), findsNothing);
       expect(find.text('Ana Oliveira'), findsNothing);
+      await tester.enterText(find.byType(EditableText).first, 'cadastrado');
+      await tester.pumpAndSettle();
       await tap('Cadastrar aluno');
       final form = find.byType(StudentForm);
       Future<void> fillStudent(String label, String value) async {
         final field = find.descendant(
           of: form,
           matching: find.byWidgetPredicate(
-            (w) => w is FTextField && w.key == ValueKey('field:$label'),
+            (w) => w.key == ValueKey('field:$label'),
           ),
         );
         final editable = find.descendant(
@@ -212,9 +214,20 @@ void main() {
       );
       Tooltip.dismissAllToolTips();
       await tester.pumpAndSettle();
+      await tap('Sem matrícula');
+      final choice = find.byKey(const ValueKey('picker-query'));
+      await tester.enterText(choice, '');
+      await tester.pumpAndSettle();
+      final list = find.descendant(
+        of: find.byType(Dialog),
+        matching: find.byType(ListTile),
+      );
+      final groupOption = tester.widgetList<ListTile>(list).last;
+      await tester.tap(find.byWidget(groupOption));
+      await tester.pumpAndSettle();
       await fillStudent('Nome completo *', 'Estudante cadastrado pelo usuário');
       await fillStudent('Matrícula ou identificação', 'REG-UI-01');
-      await fillStudent('Nascimento (DD/MM/AAAA)', '12/03/2010');
+      await fillStudent('Nascimento', '12/03/2010');
       await fillStudent('Responsável', 'Responsável informado');
       await fillStudent('Telefone de contato', 'Contato de teste');
       await fillStudent('E-mail', 'responsavel@example.invalid');
@@ -222,16 +235,14 @@ void main() {
       await tap('Adicionar informação');
       await fillStudent('Informação', 'Transporte');
       await fillStudent('Valor', 'Escolar');
-      await tap('Criar pasta');
+      await tap('Salvar aluno');
       expect(find.byType(StudentForm), findsNothing);
       final students = await tester.runAsync(
         () async => List<JsonMap>.from(await api.get('students')),
       );
       expect(students, hasLength(1));
       final student = students!.single;
-      await tester.enterText(find.byType(EditableText).first, 'cadastrado');
-      await tester.pumpAndSettle();
-      await tap('Estudante cadastrado pelo usuário');
+      expect(find.text('Estudante cadastrado pelo usuário'), findsOneWidget);
       expect(find.text('11 ainda não enviados'), findsOneWidget);
       expect(find.text('Comprovante de residência'), findsOneWidget);
       await tap('Dados do aluno');
@@ -298,6 +309,12 @@ void main() {
       final bytes = await tester.runAsync(pdf.save);
       await tester.runAsync(() async {
         await api.upload(bytes!, 'cpf.pdf', student['folder'], 'CPF');
+        await api.upload(
+          bytes,
+          'comprovante-extra.pdf',
+          student['folder'],
+          'Transporte',
+        );
       });
       await tap('Documentos');
       // Reabrir o dossiê consulta novamente os documentos persistidos pelo servidor.
@@ -312,6 +329,32 @@ void main() {
       await tap('Estudante cadastrado pelo usuário');
       expect(find.text('1 de 11 recebidos'), findsOneWidget);
       expect(find.text('cpf.pdf'), findsOneWidget);
+      final extra = find.widgetWithText(ListTile, 'comprovante-extra.pdf');
+      await tester.scrollUntilVisible(
+        extra,
+        360,
+        scrollable: find
+            .descendant(
+              of: find
+                  .descendant(
+                    of: find.byType(StudentsPage),
+                    matching: find.byType(ListView),
+                  )
+                  .first,
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      final checkbox = find.descendant(
+        of: extra,
+        matching: find.byType(Checkbox),
+      );
+      await tester.tap(checkbox);
+      await tester.pumpAndSettle();
+      expect(tester.widget<ListTile>(extra).selected, isTrue);
+      await tester.tap(checkbox);
+      await tester.pumpAndSettle();
+      expect(tester.widget<ListTile>(extra).selected, isFalse);
       final folders = await tester.runAsync(
         () async => List<JsonMap>.from(await api.get('folders')),
       );
@@ -405,9 +448,9 @@ void main() {
       await tester.tap(find.byTooltip('Minimizar'));
       await tester.tap(find.byTooltip('Maximizar'));
       await tester.tap(find.byTooltip('Fechar janela'));
-      await tester.tap(find.text('Do Papel ao Digital'));
+      await tester.tap(find.text('dPad'));
       await tester.pump(const Duration(milliseconds: 80));
-      await tester.tap(find.text('Do Papel ao Digital'));
+      await tester.tap(find.text('dPad'));
       await tester.pumpAndSettle();
       expect([minimized, maximized, closed], [1, 2, 1]);
       expect(tester.takeException(), isNull);

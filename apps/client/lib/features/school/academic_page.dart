@@ -5,32 +5,101 @@ import '../../shared/api.dart';
 import '../../shared/widgets.dart';
 import '../../shared/page_header.dart';
 import '../../shared/section_tabs.dart';
+import '../../shared/search_picker.dart';
 import 'academic_forms.dart';
+import 'schedule_panel.dart';
+import '../accounts/accounts_page.dart';
 
 class AcademicPage extends StatefulWidget {
   final Api api;
   final JsonMap data;
-  final VoidCallback openAccounts;
+  final String? scheduleGroup;
   const AcademicPage({
     super.key,
     required this.api,
     required this.data,
-    required this.openAccounts,
+    this.scheduleGroup,
   });
   @override
   State<AcademicPage> createState() => _AcademicPageState();
 }
 
 class _AcademicPageState extends State<AcademicPage> {
-  late Future<dynamic> pending;
-  String tab = 'Matrizes';
-  String? course;
-  @override
-  void initState() {
-    super.initState();
-    load();
+  Future<dynamic>? pending;
+  late String tab = widget.scheduleGroup == null ? 'Matrizes' : 'Horários';
+  late String? groupId = widget.scheduleGroup;
+  bool get canConfigure {
+    final user = widget.data['session']['user'];
+    return user['role'] == 'admin' ||
+        ['secretaria', 'coordenacao'].contains(user['department']);
   }
 
+  @override
+  void didUpdateWidget(covariant AcademicPage old) {
+    super.didUpdateWidget(old);
+    if (widget.scheduleGroup != old.scheduleGroup &&
+        widget.scheduleGroup != null) {
+      groupId = widget.scheduleGroup;
+      tab = 'Horários';
+    }
+  }
+
+  Widget schedules() {
+    final groups = List<JsonMap>.from(widget.data['classes']);
+    final group = groups.where((g) => g['id'] == groupId).firstOrNull;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: 430,
+          child: SearchPicker(
+            label: 'Turma',
+            value: group?['id'],
+            hint: 'Buscar por turma, curso ou ano',
+            choices: [
+              for (final g in groups)
+                SearchChoice(
+                  g['id'],
+                  "${g['name']} · ${g['course_name']}",
+                  description:
+                      "${g['school_year']} · ${g['shift']} · ${g['period_label']}",
+                ),
+            ],
+            onChanged: (id) => setState(() => groupId = id),
+          ),
+        ),
+        Expanded(
+          child: group == null
+              ? Center(
+                  child: Text(
+                    groups.isEmpty
+                        ? 'Cadastre uma turma para montar o horário.'
+                        : 'Selecione uma turma para abrir o horário.',
+                  ),
+                )
+              : SchedulePanel(
+                  key: ValueKey(group['id']),
+                  api: widget.api,
+                  group: group,
+                  configure: group['archived'] == 0,
+                  otherClasses: groups
+                      .where(
+                        (target) =>
+                            target['archived'] == 0 &&
+                            target['id'] != group['id'] &&
+                            target['course'] == group['course'] &&
+                            (target['grade'] as String).toLowerCase() ==
+                                (group['grade'] as String).toLowerCase() &&
+                            target['school_year'] == group['school_year'],
+                      )
+                      .toList(),
+                ),
+        ),
+      ],
+    );
+  }
+
+  String? course;
   void load() {
     pending = widget.api.get('academic/catalog');
   }
@@ -65,16 +134,21 @@ class _AcademicPageState extends State<AcademicPage> {
   }
 
   Future<void> component(JsonMap data, [JsonMap? old]) async {
-    final subjects = List<JsonMap>.from(data['subjects']),
-        courses = List<JsonMap>.from(widget.data['courses'])
-            .where((c) => c['archived'] == 0)
-            .toList();
-    if (subjects.isEmpty || courses.isEmpty) {
-      feedback(
-        context,
-        'Cadastre um curso e uma disciplina antes de montar a matriz.',
-      );
+    var subjects = List<JsonMap>.from(data['subjects']);
+    final courses = List<JsonMap>.from(widget.data['courses'])
+        .where((c) => c['archived'] == 0)
+        .toList();
+    if (courses.isEmpty) {
+      feedback(context, 'Cadastre um curso antes de montar a matriz.');
       return;
+    }
+    if (subjects.isEmpty) {
+      await subject();
+      if (!mounted) return;
+      final catalog = await (pending ??= widget.api.get('academic/catalog'));
+      if (!mounted) return;
+      subjects = List<JsonMap>.from(catalog['subjects']);
+      if (subjects.isEmpty) return;
     }
     if (await academicEditor(
       context,
@@ -84,7 +158,12 @@ class _AcademicPageState extends State<AcademicPage> {
           : 'Editar componente',
       path: old == null ? 'components' : 'components/${old['id']}',
       method: old == null ? 'POST' : 'PATCH',
-      initial: old ?? {'course': course ?? courses.first['id']},
+      initial:
+          old ??
+          {
+            'course':
+                course ?? (courses.length == 1 ? courses.single['id'] : null),
+          },
       fields: [
         AcademicField(
           'course',
@@ -121,229 +200,225 @@ class _AcademicPageState extends State<AcademicPage> {
     }
   }
 
-  Future<void> teacher(JsonMap old) async {
+  Future<void> teacher(List<JsonMap> subjects, [JsonMap? old]) async {
     if (await academicEditor(
       context,
       widget.api,
-      title: 'Cadastro docente · ${old['name']}',
-      path: 'teachers/${old['id']}',
-      method: 'PATCH',
-      initial: old,
-      fields: const [
-        AcademicField(
+      title: old == null ? 'Cadastrar professor' : 'Editar professor',
+      path: old == null ? 'teachers' : 'teachers/${old['id']}',
+      method: old == null ? 'POST' : 'PATCH',
+      initial: old ?? {},
+      fields: [
+        const AcademicField('name', 'Nome completo *'),
+        const AcademicField(
           'staff_code',
           'Registro funcional',
-          tip: 'Identificação profissional interna, se houver. Deve ser única.',
+          hint: 'Opcional',
         ),
         AcademicField(
-          'qualification',
-          'Formação / habilitações',
-          lines: 3,
-          tip: 'Formações relevantes aos componentes que o docente ministra.',
+          'subjects',
+          'Disciplinas',
+          multiple: true,
+          options: {for (final s in subjects) s['id']: s['name']},
         ),
-        AcademicField(
-          'phone',
-          'Telefone profissional',
-          tip: 'Inclua DDD. Prefira um contato institucional.',
-        ),
-        AcademicField(
-          'email',
-          'E-mail profissional',
-          tip: 'Contato acadêmico. O usuário de entrada é gerenciado em Contas e acessos.',
-        ),
+        const AcademicField('qualification', 'Formação', lines: 2),
+        const AcademicField('phone', 'Telefone profissional'),
+        const AcademicField('email', 'E-mail profissional'),
       ],
     )) {
       refresh();
     }
   }
 
-  @override
-  Widget build(BuildContext c) => PageLayout(
-    header: const PageHeader(
-      title: 'Organização acadêmica',
-      subtitle: 'Disciplinas, matrizes por fase e professores',
-    ),
-    headerPrefix: [],
-    children: [
-      SectionTabs(
-        value: tab,
-        items: const ['Matrizes', 'Disciplinas', 'Professores'],
-        onChanged: (v) => setState(() => tab = v),
+  Future<void> createAccess(JsonMap teacher) async {
+    final saved = await openEditor<bool>(
+      context,
+      AccountForm(
+        api: widget.api,
+        students: const [],
+        preset: {'name': teacher['name'], 'role': 'professor'},
+        provisionTeacher: teacher['id'],
       ),
-      const SizedBox(height: 16),
-      Expanded(
-        child: FutureBuilder<dynamic>(
-          future: pending,
-          builder: (c, s) {
-            if (s.hasError) {
-              return Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text('${s.error}'),
-                    button('Tentar novamente', refresh),
-                  ],
+    );
+    if (saved == true) refresh();
+  }
+
+  @override
+  Widget build(BuildContext c) => !canConfigure
+      ? const Center(
+          child: Text('Organização acadêmica exige secretaria ou coordenação.'),
+        )
+      : PageLayout(
+          header: const PageHeader(title: 'Organização acadêmica'),
+          children: [
+            SectionTabs(
+              value: tab,
+              items: const [
+                'Matrizes',
+                'Disciplinas',
+                'Professores',
+                'Horários',
+              ],
+              onChanged: (v) => setState(() => tab = v),
+            ),
+            const SizedBox(height: 16),
+            Expanded(child: tab == 'Horários' ? schedules() : catalogContent()),
+          ],
+        );
+
+  Widget catalogContent() => FutureBuilder<dynamic>(
+    future: pending ??= widget.api.get('academic/catalog'),
+    builder: (c, s) {
+      if (s.hasError) {
+        return Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [Text('${s.error}'), button('Tentar novamente', refresh)],
+          ),
+        );
+      }
+      if (!s.hasData) {
+        return const Center(child: CircularProgressIndicator());
+      }
+      final data = JsonMap.from(s.data),
+          subjects = List<JsonMap>.from(data['subjects']),
+          components = List<JsonMap>.from(data['components']),
+          teachers = List<JsonMap>.from(data['teachers']);
+      final courses = List<JsonMap>.from(widget.data['courses']);
+      final subjectNames = {
+        for (final subject in subjects) subject['id']: subject['name'],
+      };
+      final (label, onCreate, empty) = switch (tab) {
+        'Disciplinas' => (
+          'Cadastrar disciplina',
+          () => subject(),
+          'Nenhuma disciplina cadastrada.',
+        ),
+        'Professores' => (
+          'Cadastrar professor',
+          () => teacher(subjects),
+          'Nenhum professor cadastrado.',
+        ),
+        _ => (
+          'Adicionar componente',
+          () => component(data),
+          'Nenhum componente para este curso.',
+        ),
+      };
+      final rows = switch (tab) {
+        'Disciplinas' => [
+          for (final d in subjects)
+            ListTile(
+              leading: const Icon(FLucideIcons.bookOpen, size: 18),
+              title: Text(d['name']),
+              subtitle: Text(
+                [
+                  if (d['code'] != '') d['code'],
+                  for (final t in teachers)
+                    if ((t['subjects'] as List).contains(d['id'])) t['name'],
+                ].join(' · '),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              trailing: const Icon(FLucideIcons.pencil, size: 16),
+              onTap: () => subject(d),
+            ),
+        ],
+        'Professores' => [
+          for (final t in teachers)
+            ListTile(
+              leading: const Icon(FLucideIcons.userRound, size: 18),
+              title: Text(t['name']),
+              subtitle: Text(
+                [
+                  for (final id in t['subjects']) ?subjectNames[id],
+                  if (t['login'] == null)
+                    'Sem conta de acesso'
+                  else if (t['access_enabled'] == 0)
+                    'Acesso desativado'
+                  else
+                    t['login'],
+                ].join(' · '),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              trailing:
+                  t['login'] == null &&
+                      widget.data['session']['user']['role'] == 'admin'
+                  ? IconButton(
+                      tooltip: 'Criar acesso para ${t['name']}',
+                      onPressed: () => createAccess(t),
+                      icon: const Icon(FLucideIcons.userPlus, size: 18),
+                    )
+                  : const Icon(FLucideIcons.pencil, size: 16),
+              onTap: () => teacher(subjects, t),
+            ),
+        ],
+        _ => [
+          for (final k in courses.where(
+            (k) => course == null || k['id'] == course,
+          ))
+            for (final phase
+                in components
+                    .where((m) => m['course'] == k['id'])
+                    .map((m) => m['phase'])
+                    .toSet()) ...[
+              sectionHeading(
+                "${k['name']} · $phase",
+                description: k['modality'],
+              ),
+              for (final m in components.where(
+                (m) => m['course'] == k['id'] && m['phase'] == phase,
+              ))
+                ListTile(
+                  title: Text(m['subject_name']),
+                  subtitle: Text(
+                    "${m['hours']} h · Aulas de ${m['lesson_minutes']} min",
+                  ),
+                  trailing: const Icon(FLucideIcons.pencil, size: 16),
+                  onTap: () => component(data, m),
                 ),
-              );
-            }
-            if (!s.hasData) {
-              return const Center(child: CircularProgressIndicator());
-            }
-            final data = JsonMap.from(s.data),
-                subjects = List<JsonMap>.from(data['subjects']),
-                components = List<JsonMap>.from(data['components']),
-                teachers = List<JsonMap>.from(data['teachers']);
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Wrap(
-                  spacing: 10,
-                  runSpacing: 10,
-                  children: [
-                    if (tab == 'Disciplinas')
-                      button(
-                        'Cadastrar disciplina',
-                        () => subject(),
-                        icon: FLucideIcons.plus,
-                        primary: true,
-                      ),
-                    if (tab == 'Matrizes')
-                      button(
-                        'Adicionar componente',
-                        () => component(data),
-                        icon: FLucideIcons.plus,
-                        primary: true,
-                      ),
-                    if (tab == 'Professores' &&
-                        widget.data['session']['user']['role'] == 'admin')
-                      button(
-                        'Cadastrar conta de professor',
-                        widget.openAccounts,
-                        icon: FLucideIcons.userPlus,
-                        primary: true,
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 14),
-                if (tab == 'Matrizes' && widget.data['courses'].length == 1)
-                  readOnlyValue(
-                    'Curso',
-                    Text(
-                      '${widget.data['courses'][0]['name']} · ${widget.data['courses'][0]['modality']}',
-                    ),
-                  )
-                else if (tab == 'Matrizes')
-                  selector('Curso', course ?? '', [
+            ],
+        ],
+      };
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: 12,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              button(label, onCreate, icon: FLucideIcons.plus, primary: true),
+              if (tab == 'Matrizes' && courses.length > 1)
+                SizedBox(
+                  width: 330,
+                  child: selector('Curso', course ?? '', [
                     const DropdownMenuItem(
                       value: '',
                       child: Text('Todos os cursos'),
                     ),
-                    for (final k in List<JsonMap>.from(widget.data['courses']))
+                    for (final k in courses)
                       DropdownMenuItem(
                         value: k['id'] as String,
-                        child: Text('${k['name']} · ${k['modality']}'),
+                        child: Text(k['name']),
                       ),
                   ], (v) => setState(() => course = v == '' ? null : v)),
-                Expanded(
-                  child: ListView(
-                    children: [
-                      if (tab == 'Disciplinas' && subjects.isEmpty)
-                        const Padding(
-                          padding: EdgeInsets.all(16),
-                          child: Text(
-                            'Nenhuma disciplina cadastrada. Adicione uma disciplina para utilizá-la na matriz dos cursos.',
-                          ),
-                        ),
-                      if (tab == 'Disciplinas')
-                        for (final d in subjects)
-                          ListTile(
-                            leading: const Icon(
-                              FLucideIcons.bookOpen,
-                              size: 20,
-                            ),
-                            title: Text(d['name']),
-                            subtitle: Text(
-                              d['code'] == ''
-                                  ? 'Sem código curricular'
-                                  : d['code'],
-                            ),
-                            trailing: const Icon(FLucideIcons.pencil, size: 16),
-                            onTap: () => subject(d),
-                          ),
-                      if (tab == 'Matrizes' && components.isEmpty)
-                        const Padding(
-                          padding: EdgeInsets.all(16),
-                          child: Text(
-                            'Nenhum componente cadastrado. Selecione curso, fase, disciplina e carga horária. Depois atribua os diários nas turmas.',
-                          ),
-                        ),
-                      if (tab == 'Matrizes')
-                        for (final k
-                            in List<JsonMap>.from(widget.data['courses']).where(
-                              (k) => course == null || k['id'] == course,
-                            )) ...[
-                          for (final phase
-                              in components
-                                  .where((m) => m['course'] == k['id'])
-                                  .map((m) => m['phase'] as String)
-                                  .toSet()) ...[
-                            sectionHeading(
-                              '${k['name']} · $phase',
-                              description: k['modality'],
-                            ),
-                            for (final m in components.where(
-                              (m) =>
-                                  m['course'] == k['id'] && m['phase'] == phase,
-                            ))
-                              ListTile(
-                                contentPadding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                ),
-                                title: Text(m['subject_name']),
-                                subtitle: Text(
-                                  '${m['hours']} h · hora-aula de ${m['lesson_minutes']} min · ${((m['hours'] as num) * 60 / (m['lesson_minutes'] as num)).toStringAsFixed(1)} aulas previstas',
-                                ),
-                                trailing: const Icon(
-                                  FLucideIcons.pencil,
-                                  size: 16,
-                                ),
-                                onTap: () => component(data, m),
-                              ),
-                            const PixelDivider(),
-                          ],
-                        ],
-                      if (tab == 'Professores' && teachers.isEmpty)
-                        const Padding(
-                          padding: EdgeInsets.all(16),
-                          child: Text(
-                            'Nenhuma conta ativa de professor. A administração deve cadastrá-la em Contas e acessos; depois complete os dados profissionais aqui.',
-                          ),
-                        ),
-                      if (tab == 'Professores')
-                        for (final t in teachers) ...[
-                          ListTile(
-                            leading: const Icon(
-                              FLucideIcons.userRound,
-                              size: 21,
-                            ),
-                            title: Text(t['name']),
-                            subtitle: Text(
-                              '${t['staff_code'] ?? 'Sem registro funcional'} · ${t['journals']} diários\n${t['qualification'] ?? 'Formação não informada'}',
-                            ),
-                            isThreeLine: true,
-                            trailing: const Icon(FLucideIcons.pencil, size: 16),
-                            onTap: () => teacher(t),
-                          ),
-                          const PixelDivider(),
-                        ],
-                    ],
-                  ),
                 ),
-              ],
-            );
-          },
-        ),
-      ),
-    ],
+            ],
+          ),
+          const SizedBox(height: 8),
+          Expanded(
+            child: rows.isEmpty
+                ? Center(child: Text(empty))
+                : ListView.separated(
+                    itemCount: rows.length,
+                    itemBuilder: (_, index) => rows[index],
+                    separatorBuilder: (_, _) => const PixelDivider(),
+                  ),
+          ),
+        ],
+      );
+    },
   );
 }

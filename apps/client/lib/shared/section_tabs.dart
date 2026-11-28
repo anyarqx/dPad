@@ -15,7 +15,7 @@ class SectionTabs extends StatefulWidget {
 }
 
 class _SectionTabsState extends State<SectionTabs>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   late TabController controller;
   int get index =>
       widget.items.indexOf(widget.value).clamp(0, widget.items.length - 1);
@@ -51,33 +51,15 @@ class _SectionTabsState extends State<SectionTabs>
   }
 
   @override
-  Widget build(BuildContext c) => LayoutBuilder(
-    builder: (c, box) {
-      final requiredWidth = widget.items.fold<double>(0, (sum, label) {
-        final painter = TextPainter(
-          text: TextSpan(
-            text: label,
-            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-          ),
-          textDirection: Directionality.of(c),
-          textScaler: MediaQuery.textScalerOf(c),
-        )..layout();
-        final width = painter.width + 36;
-        painter.dispose();
-        return sum + width;
-      });
-      final scroll = requiredWidth > box.maxWidth;
-      return TabBar(
-        controller: controller,
-        isScrollable: scroll,
-        tabAlignment: scroll ? TabAlignment.start : TabAlignment.fill,
-        indicatorSize: TabBarIndicatorSize.tab,
-        onTap: (i) => widget.onChanged(widget.items[i]),
-        tabs: [
-          for (final item in widget.items)
-            Tab(height: 48, child: Text(item, maxLines: 1, softWrap: false)),
-        ],
-      );
-    },
+  Widget build(BuildContext c) => TabBar(
+    controller: controller,
+    isScrollable: true,
+    tabAlignment: TabAlignment.start,
+    labelPadding: const EdgeInsets.symmetric(horizontal: 14),
+    onTap: (i) => widget.onChanged(widget.items[i]),
+    tabs: [
+      for (final item in widget.items)
+        Tab(height: 44, child: Text(item, maxLines: 1, softWrap: false)),
+    ],
   );
 }

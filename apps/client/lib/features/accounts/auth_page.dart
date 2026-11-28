@@ -91,51 +91,40 @@ class _AuthPageState extends State<AuthPage> {
                     remoteSetup
                         ? 'O administrador precisa configurar a instalação no computador do servidor antes do primeiro acesso.'
                         : setup
-                        ? 'Crie a conta administrativa. Depois, cadastre as contas da equipe, dos alunos e dos responsáveis.'
+                        ? 'Crie a conta administrativa da instalação.'
                         : 'Use a conta cadastrada pela administração.',
                     style: const TextStyle(fontSize: 13, height: 1.6),
                   ),
                   const SizedBox(height: 24),
                   if (!remoteSetup) ...[
                     if (setup) field('Nome do administrador', name),
-                    TextField(
-                      controller: login,
-                      decoration: const InputDecoration(
-                        labelText: 'Usuário',
-                        border: OutlineInputBorder(),
-                      ),
-                      autocorrect: false,
-                      enableSuggestions: false,
+                    field(
+                      'Usuário',
+                      login,
+                      enabled: !busy,
                       autofillHints: const [AutofillHints.username],
                     ),
-                    const SizedBox(height: 16),
-                    TextField(
-                      controller: password,
-                      obscureText: true,
-                      decoration: InputDecoration(
-                        labelText: setup
-                            ? 'Senha (mínimo 12 caracteres)'
-                            : 'Senha',
-                        border: const OutlineInputBorder(),
-                      ),
+                    field(
+                      'Senha',
+                      password,
+                      obscure: true,
+                      enabled: !busy,
+                      tip: setup ? 'Use de 12 a 128 caracteres.' : null,
                       autofillHints: [
                         setup
                             ? AutofillHints.newPassword
                             : AutofillHints.password,
                       ],
-                      onSubmitted: (_) => busy ? null : submit(),
+                      onSubmitted: setup ? null : (_) => submit(),
                     ),
-                    if (setup) ...[
-                      const SizedBox(height: 16),
-                      TextField(
-                        controller: confirmation,
-                        obscureText: true,
-                        decoration: const InputDecoration(
-                          labelText: 'Confirmar senha',
-                          border: OutlineInputBorder(),
-                        ),
+                    if (setup)
+                      field(
+                        'Confirmar senha',
+                        confirmation,
+                        obscure: true,
+                        enabled: !busy,
+                        onSubmitted: (_) => submit(),
                       ),
-                    ],
                     if (error != null || widget.message != null)
                       Padding(
                         padding: const EdgeInsets.only(top: 16),

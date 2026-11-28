@@ -63,7 +63,7 @@ class School {
         u['department'] == 'coordenacao' ||
         (u['role'] == 'professor' &&
             (await s.db.rows(
-              'SELECT id FROM journals WHERE class_group=? AND teacher=?',
+              'SELECT j.id FROM journals j JOIN journal_teachers t ON t.journal=j.id WHERE j.class_group=? AND t.teacher=?',
               [group['id'], u['id']],
             )).isNotEmpty))
       return true;
@@ -75,36 +75,79 @@ class School {
   }
 
   Future<List<Map<String, dynamic>>> classes(Map u) async {
-    final groups = await s.db.rows(
-      "SELECT g.*,c.name AS course_name,c.modality,(SELECT count(*) FROM enrollments e WHERE e.class_group=g.id AND e.state='Ativa') AS active_count,(SELECT count(*) FROM enrollments e WHERE e.class_group=g.id AND e.state='Em análise') AS pending_count FROM class_groups g JOIN courses c ON c.id=g.course ORDER BY g.school_year DESC,c.name COLLATE NOCASE,g.period_label,g.name COLLATE NOCASE",
+    final staff = s.manageStudents(u) || u['department'] == 'coordenacao';
+    return s.db.rows(
+      """SELECT g.*,c.name AS course_name,c.modality,
+      (SELECT count(*) FROM enrollments e WHERE e.class_group=g.id AND e.state='Ativa') AS active_count,
+      (SELECT count(*) FROM enrollments e WHERE e.class_group=g.id AND e.state='Em análise') AS pending_count
+      FROM class_groups g JOIN courses c ON c.id=g.course
+      WHERE ?=1 OR EXISTS(SELECT 1 FROM enrollments e JOIN student_access a ON a.student=e.student WHERE e.class_group=g.id AND a.user=?)
+      OR (?='professor' AND EXISTS(SELECT 1 FROM journals j JOIN journal_teachers t ON t.journal=j.id WHERE j.class_group=g.id AND t.teacher=?))
+      ORDER BY g.school_year DESC,c.name COLLATE NOCASE,g.period_label,g.name COLLATE NOCASE""",
+      [staff ? 1 : 0, u['id'], u['role'], u['id']],
     );
-    final result = <Map<String, dynamic>>[];
-    for (final g in groups) {
-      if (await canReadClass(u, g)) result.add(g);
-    }
-    return result;
   }
 
   Future<String> createClass(Map u, Map b) async {
     manage(u);
     final id = uuid.v4();
     final fields = await classFields(b);
-    await s.db.exec(
-      'INSERT INTO class_groups(id,course,name,school_year,period_label,grade,shift,capacity,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?)',
-      [
-        id,
-        fields['course'],
-        fields['name'],
+    await s.db.transaction(() async {
+      await s.db.exec(
+        'INSERT INTO class_groups(id,course,name,school_year,period_label,grade,shift,capacity,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?)',
+        [
+          id,
+          fields['course'],
+          fields['name'],
+          fields['school_year'],
+          fields['period_label'],
+          fields['grade'],
+          fields['shift'],
+          fields['capacity'],
+          now(),
+          now(),
+        ],
+      );
+      final mode = b['attendance_mode'] ?? 'lesson';
+      if (!['lesson', 'day'].contains(mode))
+        throw ApiError(400, 'Critério de frequência inválido.');
+      final periodModel = await periodModelForYear(
+        b['period_model'],
         fields['school_year'],
-        fields['period_label'],
-        fields['grade'],
-        fields['shift'],
-        fields['capacity'],
-        now(),
-        now(),
-      ],
-    );
+      );
+      await s.db.exec(
+        'UPDATE class_groups SET attendance_mode=?,period_model=? WHERE id=?',
+        [mode, periodModel, id],
+      );
+      await syncMatrix(id);
+    });
     return id;
+  }
+
+  Future<String?> periodModelForYear(Object? id, int year) async {
+    if (id == null) return null;
+    if (id is! String) throw ApiError(400, 'Modelo de períodos inválido.');
+    final model = await s.one('period_models', id);
+    if (model['archived'] == 1)
+      throw ApiError(409, 'O modelo de períodos está arquivado.');
+    if (DateTime.parse(model['valid_from']).year > year ||
+        DateTime.parse(model['valid_to']).year < year) {
+      throw ApiError(400, 'O modelo não tem vigência no ano letivo da turma.');
+    }
+    return id;
+  }
+
+  Future<void> syncMatrix(String group) async {
+    final g = await s.one('class_groups', group);
+    for (final c in await s.db.rows(
+      'SELECT c.id,s.name FROM course_components c JOIN subjects s ON s.id=c.subject WHERE c.course=? AND c.phase=? COLLATE NOCASE',
+      [g['course'], g['grade']],
+    )) {
+      await s.db.exec(
+        'INSERT OR IGNORE INTO journals(id,class_group,subject,component) VALUES(?,?,?,?)',
+        [uuid.v4(), group, c['name'], c['id']],
+      );
+    }
   }
 
   Future<Map<String, dynamic>> classFields(Map b) async {
@@ -134,13 +177,25 @@ class School {
         'SELECT state FROM enrollments WHERE class_group=?',
         [id],
       );
-      if ((f['school_year'] != old['school_year'] ||
-              f['period_label'] != old['period_label'] ||
-              f['course'] != old['course']) &&
-          enrollments.isNotEmpty)
+      final changingOffer =
+          f['school_year'] != old['school_year'] ||
+          f['period_label'] != old['period_label'] ||
+          f['course'] != old['course'];
+      if (changingOffer &&
+          (enrollments.isNotEmpty ||
+              (await s.db.rows(
+                '''
+        SELECT 1 FROM journals j WHERE j.class_group=? AND (
+          EXISTS (SELECT 1 FROM timetable_slots WHERE journal=j.id) OR
+          EXISTS (SELECT 1 FROM lessons WHERE journal=j.id) OR
+          EXISTS (SELECT 1 FROM assessments WHERE journal=j.id) OR
+          EXISTS (SELECT 1 FROM journal_teachers WHERE journal=j.id)
+        ) LIMIT 1''',
+                [id],
+              )).isNotEmpty))
         throw ApiError(
           409,
-          'Uma turma com matrículas mantém curso, ano e período. Crie outra turma para uma nova oferta.',
+          'Uma turma com matrículas, aulas, avaliações, atribuições ou horários mantém curso, ano e período. Crie outra turma para uma nova oferta.',
         );
       if ((f['capacity'] as int) <
           enrollments.where((e) => e['state'] == 'Ativa').length)
@@ -157,8 +212,16 @@ class School {
           409,
           'Encerre ou transfira as matrículas antes de arquivar a turma.',
         );
+      final mode = b['attendance_mode'] ?? old['attendance_mode'];
+      if (!['lesson', 'day'].contains(mode))
+        throw ApiError(400, 'Critério de frequência inválido.');
+      final periodModel = b.containsKey('period_model')
+          ? await periodModelForYear(b['period_model'], f['school_year'])
+          : f['school_year'] == old['school_year']
+          ? old['period_model']
+          : null;
       await s.db.exec(
-        'UPDATE class_groups SET course=?,name=?,school_year=?,period_label=?,grade=?,shift=?,capacity=?,archived=?,updated=?,revision=revision+1 WHERE id=?',
+        'UPDATE class_groups SET course=?,name=?,school_year=?,period_label=?,grade=?,shift=?,capacity=?,attendance_mode=?,period_model=?,archived=?,updated=?,revision=revision+1 WHERE id=?',
         [
           f['course'],
           f['name'],
@@ -167,11 +230,14 @@ class School {
           f['grade'],
           f['shift'],
           f['capacity'],
+          mode,
+          periodModel,
           archived,
           now(),
           id,
         ],
       );
+      await syncMatrix(id);
     });
   }
 
@@ -188,7 +254,7 @@ class School {
         u['department'] == 'coordenacao' ||
         (u['role'] == 'professor' &&
             (await s.db.rows(
-              'SELECT id FROM journals WHERE class_group=? AND teacher=?',
+              'SELECT j.id FROM journals j JOIN journal_teachers t ON t.journal=j.id WHERE j.class_group=? AND t.teacher=?',
               [group['id'], u['id']],
             )).isNotEmpty);
     final linked = await s.linkedStudents(u);

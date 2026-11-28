@@ -45,23 +45,25 @@ static void my_application_activate(GApplication* application) {
   if (use_header_bar) {
     GtkHeaderBar* header_bar = GTK_HEADER_BAR(gtk_header_bar_new());
     gtk_widget_show(GTK_WIDGET(header_bar));
-    gtk_header_bar_set_title(header_bar, "Do Papel ao Digital");
+    gtk_header_bar_set_title(header_bar, "dPad");
     gtk_header_bar_set_show_close_button(header_bar, TRUE);
     gtk_window_set_titlebar(window, GTK_WIDGET(header_bar));
   } else {
-    gtk_window_set_title(window, "Do Papel ao Digital");
+    gtk_window_set_title(window, "dPad");
   }
 
   gtk_window_set_default_size(window, 1360, 860);
 
   g_autoptr(FlDartProject) project = fl_dart_project_new();
+  gboolean enable_impeller = FALSE;
   if (self->dart_entrypoint_arguments != nullptr) {
     for (int i = 0; self->dart_entrypoint_arguments[i] != nullptr; ++i) {
-      if (g_strcmp0(self->dart_entrypoint_arguments[i], "--renderer=skia") == 0) {
-        fl_dart_project_set_enable_impeller(project, FALSE);
+      if (g_strcmp0(self->dart_entrypoint_arguments[i], "--renderer=impeller") == 0) {
+        enable_impeller = TRUE;
       }
     }
   }
+  fl_dart_project_set_enable_impeller(project, enable_impeller);
   fl_dart_project_set_dart_entrypoint_arguments(
       project, self->dart_entrypoint_arguments);
 

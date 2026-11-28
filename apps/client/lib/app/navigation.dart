@@ -15,11 +15,12 @@ extension _Navigation on _WorkspaceState {
       ('classes', 'Cursos e turmas', FLucideIcons.graduationCap),
       if (manage || u['department'] == 'coordenacao')
         ('academic', 'Org. Acadêmica', FLucideIcons.bookOpen),
+      ('documents', 'Arquivo de documentos', FLucideIcons.folderOpen),
       ('requests', 'Solicitações', FLucideIcons.inbox),
       if (u['department'] != null || u['role'] == 'admin')
         ('queue', 'Atendimento', FLucideIcons.clipboardList),
       if (manage) ('templates', 'Modelos de pasta', FLucideIcons.files),
-      if (u['role'] == 'admin' && data['session']['demo'] != true)
+      if (u['role'] == 'admin')
         ('accounts', 'Contas e acessos', FLucideIcons.users),
     ];
   }
@@ -40,7 +41,7 @@ extension _Navigation on _WorkspaceState {
     try {
       await api.logout();
     } catch (e) {
-      if (mounted) feedback(context, e);
+      if (mounted) feedbackError(context, e);
     } finally {
       if (mounted) {
         drafts.clear();
@@ -72,7 +73,7 @@ extension _Navigation on _WorkspaceState {
       onSelected: (v) => v == 'password' ? changePassword() : logout(),
       itemBuilder: (_) => [
         PopupMenuItem(enabled: false, child: Text(user['name'])),
-        if (data['session']['demo'] != true)
+        if (data['session']['test'] != true)
           const PopupMenuItem(
             value: 'password',
             child: Text('Alterar minha senha'),
@@ -86,6 +87,7 @@ extension _Navigation on _WorkspaceState {
             )
           : ListTile(
               dense: true,
+              minVerticalPadding: 8,
               leading: const Icon(FLucideIcons.circleUserRound, size: 20),
               title: navText(user['name'], size: 12, weight: FontWeight.w600),
               subtitle: navText(roles[user['role']] ?? user['role'], size: 11),
@@ -118,7 +120,10 @@ extension _Navigation on _WorkspaceState {
                         children: [
                           Expanded(
                             child: Text(
-                              'NAVEGAÇÃO',
+                              data['session']['test'] == true
+                                  ? 'Ambiente de testes'
+                                  : data['institution']?['name'] ??
+                                        'Instituição',
                               maxLines: 1,
                               style: TextStyle(
                                 fontSize: 11,
@@ -149,173 +154,182 @@ extension _Navigation on _WorkspaceState {
                     ),
             ),
             Expanded(
-              child: ListView(
-                padding: EdgeInsets.symmetric(horizontal: compact ? 8 : 10),
-                children: [
-                  for (final item in navigationItems(data))
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 2),
-                      child: compact
-                          ? IconButton(
-                              tooltip: item.$2,
-                              isSelected: widget.section == item.$1,
-                              style: ButtonStyle(
-                                backgroundColor: WidgetStatePropertyAll(
-                                  widget.section == item.$1
-                                      ? FTheme.of(context).colors.secondary
-                                      : null,
+              child: ListTileTheme.merge(
+                minTileHeight: 48,
+                minVerticalPadding: 10,
+                child: ListView(
+                  padding: EdgeInsets.symmetric(horizontal: compact ? 8 : 10),
+                  children: [
+                    for (final item in navigationItems(data))
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 2),
+                        child: compact
+                            ? IconButton(
+                                tooltip: item.$2,
+                                isSelected: widget.section == item.$1,
+                                style: ButtonStyle(
+                                  backgroundColor: WidgetStatePropertyAll(
+                                    widget.section == item.$1
+                                        ? FTheme.of(context).colors.secondary
+                                        : null,
+                                  ),
+                                ),
+                                onPressed: () => go(item.$1),
+                                icon: Icon(item.$3, size: 22),
+                              )
+                            : ListTile(
+                                dense: true,
+                                minTileHeight: forceExpanded ? 48 : 44,
+                                minVerticalPadding: 6,
+                                selectedColor: Theme.of(context)
+                                    .colorScheme
+                                    .primary,
+                                visualDensity: VisualDensity.compact,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(5),
+                                ),
+                                selected: widget.section == item.$1,
+                                leading: Icon(item.$3, size: 20),
+                                title: navText(
+                                  item.$2,
+                                  weight: widget.section == item.$1
+                                      ? FontWeight.w600
+                                      : FontWeight.w400,
+                                ),
+                                onTap: () => go(item.$1),
+                              ),
+                      ),
+                    if (!compact && years.isNotEmpty) ...[
+                      const SizedBox(height: 22),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        child: Row(
+                          children: [
+                            const Expanded(
+                              child: Text(
+                                'TURMAS',
+                                maxLines: 1,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  letterSpacing: .8,
                                 ),
                               ),
-                              onPressed: () => go(item.$1),
-                              icon: Icon(item.$3, size: 22),
-                            )
-                          : ListTile(
-                              dense: true,
-                              visualDensity: VisualDensity.compact,
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(5),
-                              ),
-                              selected: widget.section == item.$1,
-                              leading: Icon(item.$3, size: 20),
-                              title: navText(
-                                item.$2,
-                                weight: widget.section == item.$1
-                                    ? FontWeight.w600
-                                    : FontWeight.w400,
-                              ),
-                              trailing: item.$1 == 'students'
-                                  ? Text(
-                                      '${(data['students'] as List).length}',
-                                      style: const TextStyle(fontSize: 11),
-                                    )
-                                  : null,
-                              onTap: () => go(item.$1),
                             ),
-                    ),
-                  if (!compact) ...[
-                    const SizedBox(height: 22),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                      child: Row(
-                        children: [
-                          const Expanded(
-                            child: Text(
-                              'TURMAS',
-                              maxLines: 1,
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                                letterSpacing: .8,
-                              ),
-                            ),
-                          ),
-                          if (years.length == 1)
-                            Text(
-                              years.single,
-                              style: const TextStyle(fontSize: 12),
-                            )
-                          else if (years.isNotEmpty)
-                            DropdownButton<String>(
-                              value: railYear,
-                              underline: const SizedBox.shrink(),
-                              isDense: true,
-                              items: [
-                                for (final year in years)
-                                  DropdownMenuItem(
-                                    value: year,
-                                    child: Text(
-                                      year,
-                                      style: const TextStyle(fontSize: 12),
+                            if (years.length == 1)
+                              Text(
+                                years.single,
+                                style: const TextStyle(fontSize: 12),
+                              )
+                            else if (years.isNotEmpty)
+                              DropdownButton<String>(
+                                value: railYear,
+                                underline: const SizedBox.shrink(),
+                                isDense: true,
+                                items: [
+                                  for (final year in years)
+                                    DropdownMenuItem(
+                                      value: year,
+                                      child: Text(
+                                        year,
+                                        style: const TextStyle(fontSize: 12),
+                                      ),
                                     ),
-                                  ),
-                              ],
-                              onChanged: (v) => stateChange(() => railYear = v),
-                            ),
-                        ],
+                                ],
+                                onChanged: (v) =>
+                                    stateChange(() => railYear = v),
+                              ),
+                          ],
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 8),
-                    if (visible.isEmpty)
-                      Padding(
-                        padding: const EdgeInsets.all(10),
-                        child: Text(
-                          'Nenhuma turma disponível.',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: FTheme.of(context).colors.mutedForeground,
+                      const SizedBox(height: 8),
+                      if (visible.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.all(10),
+                          child: Text(
+                            'Nenhuma turma disponível.',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: FTheme.of(context).colors.mutedForeground,
+                            ),
                           ),
                         ),
-                      ),
-                    for (final course in courses.where(
-                      (c) => visible.any((g) => g['course'] == c['id']),
-                    ))
-                      ExpansionTile(
-                        key: PageStorageKey(
-                          'rail-${user['id']}-${course['id']}-$railYear',
-                        ),
-                        tilePadding: const EdgeInsets.symmetric(horizontal: 10),
-                        dense: true,
-                        maintainState: true,
-                        initiallyExpanded: visible.any(
-                          (g) =>
-                              g['id'] == widget.classId &&
-                              g['course'] == course['id'],
-                        ),
-                        shape: const Border(),
-                        collapsedShape: const Border(),
-                        title: navText(
-                          course['name'],
-                          size: 12,
-                          weight: FontWeight.w600,
-                        ),
-                        subtitle: navText(course['modality'], size: 11),
-                        children: [
-                          for (final period
-                              in visible
-                                  .where((g) => g['course'] == course['id'])
-                                  .map((g) => g['period_label'] as String)
-                                  .toSet())
-                            ExpansionTile(
-                              key: PageStorageKey(
-                                'rail-period-${course['id']}-$railYear-$period',
-                              ),
-                              tilePadding: const EdgeInsets.only(
-                                left: 22,
-                                right: 8,
-                              ),
-                              dense: true,
-                              shape: const Border(),
-                              collapsedShape: const Border(),
-                              initiallyExpanded: visible.any(
-                                (g) =>
-                                    g['id'] == widget.classId &&
-                                    g['course'] == course['id'] &&
-                                    g['period_label'] == period,
-                              ),
-                              title: navText(period, size: 12),
-                              children: [
-                                for (final group in visible.where(
+                      for (final course in courses.where(
+                        (c) => visible.any((g) => g['course'] == c['id']),
+                      ))
+                        ExpansionTile(
+                          key: PageStorageKey(
+                            'rail-${user['id']}-${course['id']}-$railYear',
+                          ),
+                          tilePadding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                          ),
+                          dense: true,
+                          maintainState: true,
+                          initiallyExpanded: visible.any(
+                            (g) =>
+                                g['id'] == widget.classId &&
+                                g['course'] == course['id'],
+                          ),
+                          shape: const Border(),
+                          collapsedShape: const Border(),
+                          title: navText(
+                            course['name'],
+                            size: 12,
+                            weight: FontWeight.w600,
+                          ),
+                          subtitle: navText(course['modality'], size: 11),
+                          children: [
+                            for (final period
+                                in visible
+                                    .where((g) => g['course'] == course['id'])
+                                    .map((g) => g['period_label'] as String)
+                                    .toSet())
+                              ExpansionTile(
+                                key: PageStorageKey(
+                                  'rail-period-${course['id']}-$railYear-$period',
+                                ),
+                                tilePadding: const EdgeInsets.only(
+                                  left: 22,
+                                  right: 8,
+                                ),
+                                dense: true,
+                                shape: const Border(),
+                                collapsedShape: const Border(),
+                                initiallyExpanded: visible.any(
                                   (g) =>
+                                      g['id'] == widget.classId &&
                                       g['course'] == course['id'] &&
                                       g['period_label'] == period,
-                                ))
-                                  ListTile(
-                                    contentPadding: const EdgeInsets.only(
-                                      left: 34,
-                                      right: 8,
+                                ),
+                                title: navText(period, size: 12),
+                                children: [
+                                  for (final group in visible.where(
+                                    (g) =>
+                                        g['course'] == course['id'] &&
+                                        g['period_label'] == period,
+                                  ))
+                                    ListTile(
+                                      contentPadding: const EdgeInsets.only(
+                                        left: 34,
+                                        right: 8,
+                                      ),
+                                      dense: true,
+                                      selected: widget.classId == group['id'],
+                                      title: navText(group['name'], size: 12),
+                                      subtitle: navText(
+                                        group['shift'],
+                                        size: 11,
+                                      ),
+                                      onTap: () => go('classes', group['id']),
                                     ),
-                                    dense: true,
-                                    selected: widget.classId == group['id'],
-                                    title: navText(group['name'], size: 12),
-                                    subtitle: navText(group['shift'], size: 11),
-                                    onTap: () => go('classes', group['id']),
-                                  ),
-                              ],
-                            ),
-                        ],
-                      ),
+                                ],
+                              ),
+                          ],
+                        ),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
             Material(
@@ -323,24 +337,9 @@ extension _Navigation on _WorkspaceState {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (compact)
-                    IconButton(
-                      tooltip: 'Arquivo de documentos',
-                      isSelected: widget.section == 'documents',
-                      onPressed: () => go('documents'),
-                      icon: const Icon(FLucideIcons.folderOpen, size: 22),
-                    )
-                  else
-                    ListTile(
-                      dense: true,
-                      selected: widget.section == 'documents',
-                      leading: const Icon(FLucideIcons.folderOpen, size: 20),
-                      title: navText('Arquivo de documentos', size: 12),
-                      onTap: () => go('documents'),
-                    ),
                   const PixelDivider(),
                   if (!compact &&
-                      data['session']['demo'] == true &&
+                      data['session']['test'] == true &&
                       data['session']['users'].length > 1)
                     Padding(
                       padding: const EdgeInsets.symmetric(
@@ -348,7 +347,7 @@ extension _Navigation on _WorkspaceState {
                         vertical: 8,
                       ),
                       child: DropdownButton<String>(
-                        key: const ValueKey('demo-profile'),
+                        key: const ValueKey('test-profile'),
                         value: api.profile,
                         isExpanded: true,
                         underline: const SizedBox.shrink(),
@@ -359,7 +358,7 @@ extension _Navigation on _WorkspaceState {
                             DropdownMenuItem(
                               value: u['id'] as String,
                               child: navText(
-                                '${u['name']} · ${u['role']}',
+                                '${u['name']} · ${roles[u['role']] ?? u['role']}',
                                 size: 12,
                               ),
                             ),

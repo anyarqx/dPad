@@ -50,24 +50,99 @@ void main() {
       data: {
         'course': course['id'],
         'subject': subject['id'],
-        'phase': 'Fase 1',
+        'phase': group['grade'],
         'hours': 40,
         'lesson_minutes': 45,
       },
       status: 201,
     );
-    journal = await app.send(
-      'POST',
-      'journals',
-      data: {
-        'class_group': group['id'],
-        'component': component['id'],
-        'teacher': teacher['id'],
-      },
-      status: 201,
-    );
+    journal = await app.assignJournal(group, component, teacher);
   });
   tearDown(() async => app.close());
+
+  test(
+    'frequência por dia registra uma vez e exige análise da justificativa',
+    () async {
+      await app.send(
+        'PATCH',
+        route('classes', group),
+        data: {'revision': group['revision'], 'attendance_mode': 'day'},
+      );
+      final detail = await app.send(
+        'GET',
+        route('journals', journal),
+        token: teacher['token'],
+      );
+      expect(detail['attendance_mode'], 'day');
+      final roster = detail['roster'] as List;
+      final body = {
+        'date': DateTime.now().toIso8601String().substring(0, 10),
+        'content': 'Atividades da turma',
+        'units': 2,
+        'attendance': [
+          for (final row in roster)
+            {'enrollment': row['id'], 'status': 'Ausente', 'absences': 2},
+        ],
+      };
+      final endpoint = route('journals', journal, '/lessons');
+      final token = teacher['token'];
+      await app.send('POST', endpoint, data: body, token: token, status: 400);
+      final attendance = [
+        for (final row in roster)
+          {'enrollment': row['id'], 'status': 'Ausente', 'absences': 1},
+      ];
+      await app.send(
+        'POST',
+        endpoint,
+        token: token,
+        status: 400,
+        data: {
+          ...body,
+          'attendance': [
+            {...attendance.first, 'status': 'Justificada'},
+            ...attendance.skip(1),
+          ],
+        },
+      );
+      final lesson = await app.send(
+        'POST',
+        endpoint,
+        token: token,
+        status: 201,
+        data: {...body, 'attendance': attendance},
+      );
+      await app.send(
+        'POST',
+        endpoint,
+        token: token,
+        status: 409,
+        data: {...body, 'attendance': attendance},
+      );
+      final corrected = await app.send(
+        'PATCH',
+        route('lessons', lesson),
+        token: token,
+        data: {
+          ...body,
+          'revision': lesson['revision'],
+          'attendance': [
+            {...attendance.first, 'status': 'Presente', 'absences': 0},
+            ...attendance.skip(1),
+          ],
+        },
+      );
+      expect(corrected['attendance_mode'], 'day');
+      final saved = await app.send(
+        'GET',
+        route('journals', journal),
+        token: token,
+      );
+      final recorded = saved['lessons'].single;
+      expect(recorded['units'], 2);
+      expect(recorded['attendance'].map((a) => a['absences']), [0, 1]);
+    },
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
 
   test('notas: lista, limites, concorrência, publicação privada, devolução e persistência', () async {
     final roster =
@@ -315,7 +390,11 @@ void main() {
       };
       final first = await app.send('POST', 'schedule', data: slot, status: 201);
       await app.send('POST', 'schedule', data: slot, status: 409);
-      final anotherGroup = await app.group(course, name: 'Outra turma'),
+      final anotherGroup = await app.group(
+            course,
+            name: 'Outra turma',
+            grade: 'Fase 2',
+          ),
           wrongCourse = await app.course(name: 'Outro curso');
       final subject = await app.send(
         'POST',
@@ -335,26 +414,26 @@ void main() {
         },
         status: 201,
       );
-      final otherJournal = await app.send(
-        'POST',
-        'journals',
-        data: {
-          'class_group': anotherGroup['id'],
-          'component': component['id'],
-          'teacher': teacher['id'],
-        },
-        status: 201,
+      final otherJournal = await app.assignJournal(
+        anotherGroup,
+        component,
+        teacher,
       );
-      final wrongGroup = await app.group(wrongCourse);
-      await app.send(
+      final conflict = await app.send(
         'POST',
-        'journals',
-        data: {
-          'class_group': wrongGroup['id'],
-          'component': component['id'],
-          'teacher': teacher['id'],
-        },
-        status: 400,
+        'schedule/check',
+        data: {...slot, 'journal': otherJournal['id'], 'room': 'Sala 9'},
+        status: 409,
+      );
+      expect(conflict['error'], contains('professor'));
+      expect(
+        await app.send('GET', route('classes', anotherGroup, '/schedule')),
+        isEmpty,
+      );
+      final wrongGroup = await app.group(wrongCourse, grade: 'Fase 2');
+      expect(
+        await app.send('GET', route('classes', wrongGroup, '/journals')),
+        isEmpty,
       );
       await app.send(
         'PATCH',

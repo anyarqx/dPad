@@ -1,3 +1,5 @@
+import 'package:dPad/shared/search_picker.dart';
+
 import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart';
@@ -5,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
+import 'package:dPad/shared/record_selection.dart';
 import 'package:dPad/shared/app_theme.dart';
 import 'package:dPad/shared/widgets.dart';
 import 'package:dPad/shared/section_tabs.dart';
@@ -90,6 +93,131 @@ void main() {
     },
   );
 
+  test('seleção por intervalo respeita a ordem visível', () {
+    final selection = RecordSelection();
+    addTearDown(selection.dispose);
+    const order = ['a', 'b', 'c', 'd', 'e'];
+    selection.toggle('d', order, range: false);
+    selection.toggle('b', order, range: true);
+    expect(selection.ids, {'b', 'c', 'd'});
+    selection.toggle('c', order, range: false);
+    expect(selection.ids, {'b', 'd'});
+    selection.clear();
+    expect(selection.ids, isEmpty);
+    expect(selection.anchor, isNull);
+  });
+
+  testWidgets(
+    'atalhos têm colunas e cabem em largura estreita com texto maior',
+    (tester) async {
+      tester.view.physicalSize = const Size(360, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        shell(
+          Builder(
+            builder: (c) => TextButton(
+              onPressed: () => showShortcutTable(c, desktop: true),
+              child: const Text('Abrir ajuda'),
+            ),
+          ),
+          scale: 1.35,
+        ),
+      );
+      await tester.tap(find.text('Abrir ajuda'));
+      await tester.pumpAndSettle();
+      expect(find.byType(Table), findsOneWidget);
+      expect(find.text('Tecla'), findsOneWidget);
+      expect(find.text('Ação'), findsOneWidget);
+      expect(find.text('F11'), findsOneWidget);
+      expect(tester.getTopLeft(find.byType(Table)).dx, greaterThan(16));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('Esc fecha a ajuda mesmo com um guia expandido', (tester) async {
+    await tester.pumpWidget(
+      shell(
+        Builder(
+          builder: (c) => TextButton(
+            onPressed: () => showQuickGuides(c),
+            child: const Text('Abrir ajuda'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Abrir ajuda'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Conferir documentos'));
+    await tester.pumpAndSettle();
+    expect(find.byType(Image), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text('Guias rápidos'), findsNothing);
+  });
+
+  testWidgets('listas mantêm área de clique e respiro com metadados', (
+    tester,
+  ) async {
+    for (final scale in [1.0, 1.5]) {
+      for (final dark in [false, true]) {
+        var opened = false;
+        await tester.pumpWidget(
+          shell(
+            Align(
+              alignment: Alignment.topLeft,
+              child: SizedBox(
+                width: 320,
+                child: ListTile(
+                  title: const Text('Laís Gonçalves'),
+                  subtitle: const Text('TI-1A-2026 · Técnico em Informática'),
+                  onTap: () => opened = true,
+                ),
+              ),
+            ),
+            dark: dark,
+            scale: scale,
+          ),
+        );
+        final row = tester.getRect(find.byType(ListTile));
+        final title = tester.getRect(find.text('Laís Gonçalves'));
+        final description = tester.getRect(
+          find.text('TI-1A-2026 · Técnico em Informática'),
+        );
+        expect(row.height, greaterThanOrEqualTo(52));
+        expect(title.top - row.top, greaterThanOrEqualTo(10));
+        expect(row.bottom - description.bottom, greaterThanOrEqualTo(10));
+        await tester.tapAt(Offset(row.center.dx, row.bottom - 4));
+        expect(opened, isTrue);
+        expect(tester.takeException(), isNull);
+      }
+    }
+  });
+
+  testWidgets('abas largas recebem a largura do próprio rótulo', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      shell(
+        SizedBox(
+          width: 620,
+          child: SectionTabs(
+            items: const ['Dados', 'Boletim e frequência do aluno', 'Pedidos'],
+            value: 'Dados',
+            onChanged: (_) {},
+          ),
+        ),
+      ),
+    );
+    final label = find.text('Boletim e frequência do aluno');
+    expect(tester.widget<TabBar>(find.byType(TabBar)).isScrollable, isTrue);
+    expect(
+      tester.getSize(label).width,
+      greaterThan(tester.getSize(find.text('Dados')).width * 2),
+    );
+    expect(tester.takeException(), isNull);
+  });
   testWidgets('divisor pinta uma única linha física em escalas fracionárias', (
     tester,
   ) async {
@@ -190,6 +318,35 @@ void main() {
     },
   );
 
+  testWidgets('menu de seleção não acompanha a largura total do campo', (
+    tester,
+  ) async {
+    String? selected = 'anual';
+    await tester.pumpWidget(
+      shell(
+        StatefulBuilder(
+          builder: (c, set) => selector('Período', selected, const [
+            DropdownMenuItem(value: 'anual', child: Text('Anual')),
+            DropdownMenuItem(value: 'semestral', child: Text('Semestral')),
+          ], (value) => set(() => selected = value)),
+        ),
+        scale: 1.35,
+      ),
+    );
+    final control = find.byType(DropdownButton<String>);
+    expect(tester.getSize(control).width, greaterThan(500));
+    await tester.tap(control);
+    await tester.pumpAndSettle();
+    final item = find.widgetWithText(DropdownMenuItem<String>, 'Semestral');
+    expect(tester.getSize(item).width, lessThanOrEqualTo(420));
+    await tester.tap(
+      find.ancestor(of: item, matching: find.byType(InkWell)).last,
+    );
+    await tester.pumpAndSettle();
+    expect(selected, 'semestral');
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'rótulo longo fica acima da borda e seleção dependente acompanha o valor',
     (tester) async {
@@ -251,13 +408,18 @@ void main() {
     await tester.tap(find.text('Configurações'));
     await tester.pumpAndSettle();
     expect(find.text('Aparência'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text('Aparência'), findsNothing);
+    await tester.tap(find.text('Configurações'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Servidor'));
     await tester.pumpAndSettle();
     expect(find.text('Aparência'), findsNothing);
-    expect(find.text('Conectar a um servidor…'), findsOneWidget);
+    expect(find.text('Conexão e hospedagem…'), findsOneWidget);
     await tester.tap(find.text('Configurações'));
     await tester.pumpAndSettle();
-    expect(find.text('Conectar a um servidor…'), findsNothing);
+    expect(find.text('Conexão e hospedagem…'), findsNothing);
     await tester.tap(find.text('Aparência'));
     await tester.pumpAndSettle();
     expect(softwareAction.value, SoftwareAction.appearance);
@@ -315,6 +477,86 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+  testWidgets('atividade ignora cliques repetidos e reabre depois de fechar', (
+    tester,
+  ) async {
+    late BuildContext view;
+    await tester.pumpWidget(
+      shell(
+        Builder(
+          builder: (c) {
+            view = c;
+            return OperationNoticeButton(
+              onPressed: () => showOperationNotice(c),
+            );
+          },
+        ),
+      ),
+    );
+    showOperationNotice(view);
+    showOperationNotice(view);
+    showOperationNotice(view);
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
+    await tester.tap(find.text('Fechar'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    await tester.tap(find.byTooltip('Atividade'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
+    await tester.tap(find.text('Fechar'));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('texto, data e seletores usam a mesma altura nos dois temas', (
+    tester,
+  ) async {
+    final name = TextEditingController(), date = TextEditingController();
+    addTearDown(name.dispose);
+    addTearDown(date.dispose);
+    for (final dark in [false, true]) {
+      await tester.pumpWidget(
+        shell(
+          Column(
+            children: [
+              field('Nome', name),
+              field('Data', date, kind: FieldKind.date),
+              selector('Turno', 'm', const [
+                DropdownMenuItem(value: 'm', child: Text('Matutino')),
+                DropdownMenuItem(value: 'v', child: Text('Vespertino')),
+              ], (_) {}),
+              SearchPicker(
+                label: 'Turma',
+                value: null,
+                choices: [SearchChoice('1', 'Turma 1')],
+                onChanged: (_) {},
+              ),
+            ],
+          ),
+          dark: dark,
+          scale: 1.35,
+        ),
+      );
+      await tester.pumpAndSettle();
+      final decorations = tester
+          .widgetList<InputDecorator>(find.byType(InputDecorator))
+          .toList();
+      expect(decorations, hasLength(4));
+      final heights = [
+        for (final d in decorations) tester.getSize(find.byWidget(d)).height,
+      ];
+      expect(heights.toSet(), hasLength(1));
+      final select = tester.widget<DropdownButton<String>>(
+        find.byType(DropdownButton<String>),
+      );
+      final palette = Theme.of(
+        tester.element(find.byType(DropdownButton<String>)),
+      ).colorScheme;
+      expect(select.style?.color, palette.onSurface);
+      expect(select.dropdownColor, palette.surface);
+    }
+  });
+
   test('datas inserem barras e posicionam o cursor no próximo trecho', () {
     const mask = SchoolDateMask();
     var value = TextEditingValue.empty;
@@ -369,7 +611,9 @@ void main() {
     'data é digitada sem menus e mantém o formato ISO no contrato da API',
     (tester) async {
       final raw = TextEditingController(text: '2026-04-13');
-      await tester.pumpWidget(shell(field('Data (AAAA-MM-DD)', raw)));
+      await tester.pumpWidget(
+        shell(field('Data', raw, kind: FieldKind.isoDate)),
+      );
       final input = find.byType(EditableText);
       expect(tester.widget<EditableText>(input).controller.text, '13/04/2026');
       await tester.enterText(input, '20112026');
@@ -385,14 +629,10 @@ void main() {
     'uma única opção já definida é informação e não um seletor redundante',
     (tester) async {
       await tester.pumpWidget(
-        shell(
-          selector('Curso', 'a', const [
-            DropdownMenuItem(value: 'a', child: Text('Curso da turma')),
-          ], (_) => fail('Não há outra opção para selecionar.')),
-        ),
+        shell(readOnlyValue('Curso', const Text('Curso da turma'))),
       );
       expect(find.text('Curso da turma'), findsOneWidget);
-      expect(find.byType(DropdownButtonFormField<String>), findsNothing);
+      expect(find.byType(DropdownButton<String>), findsNothing);
     },
   );
   testWidgets(
@@ -414,7 +654,7 @@ void main() {
       expect(tester.getSize(find.byType(PageHeader)).width, 800);
       expect(
         tester.getTopLeft(find.byKey(const ValueKey('content-edge'))).dx,
-        24,
+        16,
       );
       expect(tester.takeException(), isNull);
     },

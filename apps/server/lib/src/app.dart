@@ -13,11 +13,17 @@ import 'school.dart';
 import 'templates.dart';
 import 'journals.dart';
 import 'academics.dart';
+import 'operations.dart';
+import 'maintenance.dart';
+import 'audit.dart';
 
 Response json(Object? value, {int status = 200}) => Response(
   status,
   body: jsonEncode(value),
   headers: {'content-type': 'application/json; charset=utf-8'},
+  context: {
+    if (value is Map && value['id'] is String) 'dpad.audit.id': value['id'],
+  },
 );
 Future<Map<String, dynamic>> body(Request r) async {
   var n = 0;
@@ -39,13 +45,153 @@ Handler buildHandler(
   Map<String, dynamic> Function()? serverInfo,
 }) {
   final router = Router();
+  final operations = Operations(s);
+  final maintenance = Maintenance(s);
+  final audit = Audit(s);
   Map<String, dynamic> user(Request r) =>
       r.context['user'] as Map<String, dynamic>;
+  const testUsers =
+      '''SELECT u.* FROM users u LEFT JOIN credentials c ON c.user=u.id
+      WHERE coalesce(c.enabled,1)=1 AND
+      (c.user IS NOT NULL OR NOT EXISTS(SELECT 1 FROM teacher_profiles p WHERE p.user=u.id))''';
+  Future<Map<String, dynamic>> session(Map<String, dynamic> u) async => {
+    'user': u,
+    'users': s.testMode
+        ? await s.db.rows('$testUsers ORDER BY u.name COLLATE NOCASE')
+        : [u],
+    'services': services,
+    'test': s.testMode,
+  };
   final auth = Auth(s);
   final school = School(s);
   final templates = Templates(s);
   final journals = Journals(s, school);
   final academic = Academics(s, school, journals);
+  router.get(
+    '/api/v1/maintenance/backups',
+    (Request r) async => json(await maintenance.list(user(r))),
+  );
+  router.post(
+    '/api/v1/maintenance/backups',
+    (Request r) async => json(await maintenance.create(user(r)), status: 201),
+  );
+  router.get('/api/v1/maintenance/backups/<id>/content', (
+    Request r,
+    String id,
+  ) async {
+    final f = await maintenance.download(user(r), id);
+    return Response.ok(
+      f.openRead(),
+      headers: {
+        'content-type': 'application/zip',
+        'content-length': '${await f.length()}',
+        'content-disposition': 'attachment; filename="dPad-$id.zip"',
+      },
+    );
+  });
+  router.get(
+    '/api/v1/maintenance/audit',
+    (Request r) async =>
+        json(await audit.page(user(r), r.url.queryParameters['offset'])),
+  );
+  router.post(
+    '/api/v1/maintenance/backups/<id>/inspect',
+    (Request r, String id) async =>
+        json(await maintenance.inspectSaved(user(r), id), status: 201),
+  );
+  router.delete('/api/v1/maintenance/inspections/<id>', (
+    Request r,
+    String id,
+  ) async {
+    await maintenance.discard(user(r), id);
+    return json({'discarded': true});
+  });
+  router.post(
+    '/api/v1/maintenance/inspect',
+    (Request r) async =>
+        json(await maintenance.inspect(user(r), r.read()), status: 201),
+  );
+  router.post(
+    '/api/v1/maintenance/restore/<id>',
+    (Request r, String id) async =>
+        json(await maintenance.restore(user(r), id, await body(r))),
+  );
+  router.get(
+    '/api/v1/institution',
+    (Request r) async => json(await operations.institution()),
+  );
+  router.patch('/api/v1/institution', (Request r) async {
+    await operations.saveInstitution(user(r), await body(r));
+    return json(await operations.institution());
+  });
+  router.get(
+    '/api/v1/period-models',
+    (Request r) async => json(await operations.models(user(r))),
+  );
+  router.post('/api/v1/period-models', (Request r) async {
+    final id = await operations.saveModel(user(r), await body(r));
+    return json(await s.one('period_models', id), status: 201);
+  });
+  router.patch('/api/v1/period-models/<id>', (Request r, String id) async {
+    await operations.saveModel(user(r), await body(r), id: id);
+    return json(await s.one('period_models', id));
+  });
+  router.post(
+    '/api/v1/schedule/apply',
+    (Request r) async =>
+        json({'ids': await operations.applySchedule(user(r), await body(r))}),
+  );
+  router.post('/api/v1/journals/<id>/teachers', (Request r, String id) async {
+    await operations.assign(user(r), id, await body(r));
+    return json(await journals.detail(user(r), id));
+  });
+  router.post('/api/v1/journals/<id>/attendance', (Request r, String id) async {
+    await operations.attendance(user(r), id, await body(r));
+    return json(await journals.detail(user(r), id));
+  });
+  router.post('/api/v1/journals/<id>/grades', (Request r, String id) async {
+    await operations.grades(user(r), id, await body(r));
+    return json(await academic.assessments(user(r), id));
+  });
+  router.post(
+    '/api/v1/bulk',
+    (Request r) async => json(await operations.bulk(user(r), await body(r))),
+  );
+  router.post('/api/v1/students/<id>/account', (Request r, String id) async {
+    final person = await s.student(user(r), id), data = await body(r);
+    final role = data['role'] ?? 'aluno';
+    if (!['aluno', 'responsavel'].contains(role))
+      throw ApiError(400, 'Selecione aluno ou responsável.');
+    final account = await auth.createAccount(user(r), {
+      ...data,
+      'role': role,
+      'name': role == 'aluno'
+          ? person['name']
+          : s.optional(data, 'name').isNotEmpty
+          ? data['name']
+          : person['guardian'],
+      'students': [id],
+    });
+    return json(await s.one('users', account), status: 201);
+  });
+  router.get('/api/v1/bootstrap', (Request r) async {
+    final u = user(r);
+    final count = await s.db.rows(
+      s.manageStudents(u)
+          ? 'SELECT count(*) AS n FROM students'
+          : 'SELECT count(*) AS n FROM student_access WHERE user=?',
+      s.manageStudents(u) ? [] : [u['id']],
+    );
+    return json({
+      'session': await session(u),
+      'institution': await operations.institution(),
+      'classes': await school.classes(u),
+      'courses': await s.db.rows(
+        'SELECT * FROM courses ORDER BY name COLLATE NOCASE',
+      ),
+      'studentCount': count.single['n'],
+    });
+  });
   router.get(
     '/api/v1/academic/catalog',
     (Request r) async => json(await academic.catalog(user(r))),
@@ -66,20 +212,46 @@ Handler buildHandler(
     await academic.saveComponent(user(r), await body(r), id: id);
     return json(await s.one('course_components', id));
   });
+  router.post('/api/v1/teachers', (Request r) async {
+    final id = await academic.createTeacher(user(r), await body(r));
+    return json({'id': id}, status: 201);
+  });
+  router.post('/api/v1/teachers/<id>/account', (Request r, String id) async {
+    await auth.provisionTeacher(user(r), id, await body(r));
+    return json({'id': id}, status: 201);
+  });
   router.patch('/api/v1/teachers/<id>', (Request r, String id) async {
     await academic.saveTeacher(user(r), id, await body(r));
     return json({'updated': true});
   });
-  router.get(
-    '/api/v1/classes/<id>/schedule',
-    (Request r, String id) async => json(await academic.schedule(user(r), id)),
-  );
+  router.get('/api/v1/classes/<id>/schedule', (Request r, String id) async {
+    final slots = await academic.schedule(user(r), id);
+    if (r.url.queryParameters['grid'] != 'true') return json(slots);
+    final group = await s.one('class_groups', id);
+    final modelId = group['period_model'];
+    final model = modelId == null
+        ? null
+        : await s.one('period_models', modelId);
+    if (model != null)
+      model['periods'] = jsonDecode(model.remove('periods_json'));
+    return json({'slots': slots, 'model': model});
+  });
   router.post('/api/v1/schedule', (Request r) async {
-    final id = await academic.saveSlot(user(r), await body(r));
+    final id = await operations.saveScheduleSlot(user(r), await body(r));
     return json(await s.one('timetable_slots', id), status: 201);
   });
+  router.post('/api/v1/schedule/check', (Request r) async {
+    final fields = await body(r);
+    await academic.saveSlot(
+      user(r),
+      fields,
+      id: fields['id'] as String?,
+      checkOnly: true,
+    );
+    return json({'available': true});
+  });
   router.patch('/api/v1/schedule/<id>', (Request r, String id) async {
-    await academic.saveSlot(user(r), await body(r), id: id);
+    await operations.saveScheduleSlot(user(r), await body(r), id: id);
     return json(await s.one('timetable_slots', id));
   });
   router.post('/api/v1/schedule/<id>/delete', (Request r, String id) async {
@@ -119,7 +291,10 @@ Handler buildHandler(
   router.get(
     '/api/v1/students/<id>/report.pdf',
     (Request r, String id) async => Response.ok(
-      await reportPdf(await academic.report(user(r), id)),
+      await reportPdf({
+        ...await academic.report(user(r), id),
+        'institution': (await operations.institution())['name'],
+      }),
       headers: {'content-type': 'application/pdf'},
     ),
   );
@@ -164,10 +339,6 @@ Handler buildHandler(
     '/api/v1/classes/<id>/journals',
     (Request r, String id) async => json(await journals.list(user(r), id)),
   );
-  router.post('/api/v1/journals', (Request r) async {
-    final id = await journals.create(user(r), await body(r));
-    return json(await s.one('journals', id), status: 201);
-  });
   router.get(
     '/api/v1/journals/<id>',
     (Request r, String id) async => json(await journals.detail(user(r), id)),
@@ -208,8 +379,8 @@ Handler buildHandler(
   router.get(
     '/api/v1/auth/status',
     (Request r) async => json({
-      'demo': s.demo,
-      'setupRequired': !s.demo && !await auth.configured(),
+      'test': s.testMode,
+      'setupRequired': !s.testMode && !await auth.configured(),
       'setupLocal':
           (r.context['shelf.io.connection_info'] as HttpConnectionInfo?)
               ?.remoteAddress
@@ -218,10 +389,10 @@ Handler buildHandler(
     }),
   );
   router.post('/api/v1/auth/setup', (Request r) async {
-    if (s.demo)
+    if (s.testMode)
       throw ApiError(
         403,
-        'Saia do modo de demonstração para configurar contas.',
+        'Configure o primeiro administrador na instalação normal.',
       );
     final connection =
         r.context['shelf.io.connection_info'] as HttpConnectionInfo?;
@@ -230,20 +401,22 @@ Handler buildHandler(
         403,
         'Configure o primeiro administrador no computador do servidor.',
       );
-    return json(await auth.setup(await body(r)), status: 201);
+    final session = await auth.setup(await body(r));
+    await audit.write(session['user'], 'setup', 'auth');
+    return json(session, status: 201);
   });
   router.post('/api/v1/auth/login', (Request r) async {
     final connection =
         r.context['shelf.io.connection_info'] as HttpConnectionInfo?;
-    return json(
-      await auth.login(
-        await body(r),
-        connection?.remoteAddress.address ?? 'local',
-      ),
+    final session = await auth.login(
+      await body(r),
+      connection?.remoteAddress.address ?? 'local',
     );
+    await audit.write(session['user'], 'login', 'auth');
+    return json(session);
   });
   router.post('/api/v1/auth/logout', (Request r) async {
-    if (!s.demo) await auth.logout(r.headers['authorization']!);
+    if (!s.testMode) await auth.logout(r.headers['authorization']!);
     return json({'loggedOut': true});
   });
   router.post('/api/v1/auth/password', (Request r) async {
@@ -269,15 +442,10 @@ Handler buildHandler(
     '/api/v1/classes',
     (Request r) async => json(await school.classes(user(r))),
   );
-  router.get('/api/v1/teachers', (Request r) async {
-    if (!s.manageStudents(user(r)) && !journals.reviewer(user(r)))
-      throw ApiError(403, 'Sem permissão para consultar docentes.');
-    return json(
-      await s.db.rows(
-        "SELECT u.id,u.name FROM users u JOIN credentials c ON c.user=u.id WHERE u.role='professor' AND c.enabled=1 ORDER BY u.name COLLATE NOCASE",
-      ),
-    );
-  });
+  router.get(
+    '/api/v1/teachers',
+    (Request r) async => json(await academic.teachers(user(r))),
+  );
   router.post('/api/v1/classes', (Request r) async {
     final id = await school.createClass(user(r), await body(r));
     return json(await school.classDetail(user(r), id), status: 201);
@@ -317,15 +485,7 @@ Handler buildHandler(
   );
   router.get(
     '/api/v1/session',
-    (Request r) async => json({
-      'user': user(r),
-      'users': await s.db.rows(
-        s.demo ? 'SELECT * FROM users' : 'SELECT * FROM users WHERE id=?',
-        s.demo ? [] : [user(r)['id']],
-      ),
-      'services': services,
-      'demo': s.demo,
-    }),
+    (Request r) async => json(await session(user(r))),
   );
   router.get('/api/v1/services', (Request r) => json(services));
   router.get('/api/v1/folders', (Request r) async {
@@ -361,18 +521,24 @@ Handler buildHandler(
   router.post('/api/v1/students', (Request r) async {
     final b = await body(r);
     final id = await s.db.transaction(() async {
-      final group = await s.one('class_groups', s.text(b, 'class_group'));
-      final course = await s.one('courses', group['course']);
+      final group = b['class_group'] == null || b['class_group'] == ''
+          ? null
+          : await s.one('class_groups', s.text(b, 'class_group'));
+      final course = group == null
+          ? null
+          : await s.one('courses', group['course']);
       final id = await s.createStudent(user(r), {
         ...b,
         'template': b.containsKey('template')
             ? b['template']
-            : course['template'],
+            : course?['template'] ??
+                  (await operations.institution())['document_template'],
       });
-      await school.enroll(user(r), {
-        'student': id,
-        'class_group': group['id'],
-      }, applyCourseTemplate: false);
+      if (group != null)
+        await school.enroll(user(r), {
+          'student': id,
+          'class_group': group['id'],
+        }, applyCourseTemplate: false);
       return id;
     });
     return json(await s.studentDetail(user(r), id), status: 201);
@@ -637,65 +803,26 @@ Handler buildHandler(
     final name = v['student'] == null
         ? u['name']
         : (await s.one('students', v['student']))['name'];
-    final bytes = await requestPdf(name, v['subject'], v['description']);
+    final bytes = await requestPdf(
+      name,
+      v['subject'],
+      v['description'],
+      institution: (await operations.institution())['name'],
+    );
     return Response.ok(bytes, headers: {'content-type': 'application/pdf'});
   });
   router.post('/api/v1/reset', (Request r) async {
-    if (!s.demo)
+    if (!s.testMode)
       throw ApiError(
         403,
-        'Restauração disponível apenas quando o servidor é iniciado com --demo.',
+        'A reposição de dados está disponível no ambiente de testes.',
       );
     if (!s.admin(user(r))) throw ApiError(403, 'Use o perfil Administração.');
     if ((await body(r))['confirmation'] != 'RESTAURAR')
       throw ApiError(400, 'Confirmação necessária.');
-    final previous = await s.db.rows('SELECT storage FROM documents');
-    await s.db.transaction(() async {
-      for (final t in [
-        'absence_justifications',
-        'assessment_events',
-        'grades',
-        'assessments',
-        'timetable_slots',
-        'lesson_events',
-        'attendance',
-        'lessons',
-        'journals',
-        'teacher_profiles',
-        'course_components',
-        'subjects',
-        'sessions',
-        'credentials',
-        'student_access',
-        'enrollment_events',
-        'enrollments',
-        'class_groups',
-        'courses',
-        'attachments',
-        'events',
-        'requests',
-        'documents',
-        'requirements',
-        'students',
-        'document_templates',
-      ]) {
-        await s.db.exec('DELETE FROM $t');
-      }
-      while ((await s.db.rows('SELECT id FROM folders LIMIT 1')).isNotEmpty) {
-        await s.db.exec(
-          'DELETE FROM folders WHERE id NOT IN (SELECT parent FROM folders WHERE parent IS NOT NULL)',
-        );
-      }
-      await s.db.exec('DELETE FROM users');
-      await s.seed(demo: true);
-    });
-    for (final d in previous) {
-      final f = File('${s.files.path}/${d['storage']}');
-      if (await f.exists()) await f.delete();
-    }
-    return json({'restored': true});
+    return json(await maintenance.restoreBundled(user(r)));
   });
-  return (r) async {
+  Future<Response> handle(Request r) async {
     final origin = r.headers['origin'];
     final originAllowed =
         origin == null ||
@@ -709,6 +836,7 @@ Handler buildHandler(
       'access-control-allow-methods': 'GET, POST, PATCH, DELETE, OPTIONS',
     };
     Response response;
+    Map<String, dynamic>? actor;
     try {
       if (!originAllowed)
         throw ApiError(
@@ -723,21 +851,23 @@ Handler buildHandler(
             'api/v1/auth/setup',
           ].contains(r.url.path)) {
         response = await router(r);
-      } else if (!s.demo) {
+      } else if (!s.testMode) {
         final authenticated = await auth.authenticate(
           r.headers['authorization'],
         );
-        response = await router(r.change(context: {'user': authenticated}));
+        actor = authenticated;
+        response = await router(r.change(context: {'user': actor}));
       } else {
         final profile = r.headers['x-profile'] ?? '';
-        var users = await s.db.rows('SELECT * FROM users WHERE id=?', [
-          profile,
-        ]);
-        if (users.isEmpty && r.url.path == 'api/v1/session')
-          users = await s.db.rows('SELECT * FROM users ORDER BY id LIMIT 1');
+        var users = await s.db.rows('$testUsers AND u.id=?', [profile]);
+        if (users.isEmpty &&
+            profile == 'local' &&
+            ['api/v1/session', 'api/v1/bootstrap'].contains(r.url.path))
+          users = await s.db.rows("$testUsers AND u.id='admin'");
         if (users.isEmpty)
-          throw ApiError(401, 'Selecione um perfil demonstrativo.');
-        response = await router(r.change(context: {'user': users.first}));
+          throw ApiError(401, 'Selecione um perfil do ambiente de testes.');
+        actor = users.first;
+        response = await router(r.change(context: {'user': actor}));
       }
     } on ApiError catch (e) {
       response = json({'error': e.message}, status: e.status);
@@ -782,6 +912,16 @@ Handler buildHandler(
         'error': problem ?? 'Não foi possível concluir a operação.',
       }, status: constraint ? 409 : 500);
     }
+    if (actor != null &&
+        response.statusCode >= 200 &&
+        response.statusCode < 300) {
+      await audit.capture(
+        actor,
+        r.method,
+        r.url.pathSegments,
+        response.context['dpad.audit.id'] as String?,
+      );
+    }
     return response.change(
       headers: {
         ...cors,
@@ -789,7 +929,9 @@ Handler buildHandler(
         'cache-control': 'no-store',
       },
     );
-  };
+  }
+
+  return (r) => maintenance.guard(r, () => handle(r));
 }
 
 String? detect(List<int> h) {

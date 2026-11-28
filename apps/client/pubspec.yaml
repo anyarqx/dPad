@@ -38,3 +38,6 @@ flutter:
     - assets/logo.svg
     - assets/app-icon.png
     - assets/data/br-localities.json
+    - assets/data/countries.json
+    - assets/help/
+    - assets/LICENSE

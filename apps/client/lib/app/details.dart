@@ -18,8 +18,16 @@ extension _Details on _WorkspaceState {
               : p['id'] == item['student'],
         )
         .firstOrNull;
+    final studentName = student?['name'] ?? item['student_name'];
+    final requester = isDoc
+        ? null
+        : item['requester_name'] ??
+              List<JsonMap>.from(data['session']['users'])
+                  .where((user) => user['id'] == item['requester'])
+                  .firstOrNull?['name'] ??
+              item['requester'];
     Widget meta(String label, String value) => Padding(
-      padding: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.only(bottom: 10),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -35,7 +43,7 @@ extension _Details on _WorkspaceState {
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(20, 14, 8, 12),
+          padding: const EdgeInsets.fromLTRB(20, 3, 8, 3),
           child: Row(
             children: [
               const Expanded(
@@ -67,48 +75,34 @@ extension _Details on _WorkspaceState {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      if (isDoc) ...[
-                        if (imageFuture != null)
-                          SizedBox(
-                            height: 160,
-                            child: FutureBuilder<Uint8List>(
-                              key: ValueKey('image-${item['id']}'),
-                              future: imageFuture,
-                              builder: (c, s) => s.hasError
-                                  ? const Center(
-                                      child: Text(
-                                        'Prévia indisponível. Use Abrir / baixar.',
-                                      ),
-                                    )
-                                  : !s.hasData
-                                  ? const Center(
-                                      child: CircularProgressIndicator(),
-                                    )
-                                  : ClipRRect(
-                                      borderRadius: BorderRadius.circular(8),
-                                      child: Image.memory(
-                                        s.data!,
-                                        fit: BoxFit.contain,
-                                        cacheWidth: 700,
-                                        filterQuality: FilterQuality.high,
-                                      ),
+                      if (imageFuture != null) ...[
+                        SizedBox(
+                          height: 160,
+                          child: FutureBuilder<Uint8List>(
+                            key: ValueKey('image-${item['id']}'),
+                            future: imageFuture,
+                            builder: (c, s) => s.hasError
+                                ? const Center(
+                                    child: Text(
+                                      'Prévia indisponível. Use Abrir / baixar.',
                                     ),
-                            ),
-                          )
-                        else
-                          Row(
-                            children: [
-                              const Icon(FLucideIcons.fileText, size: 25),
-                              const SizedBox(width: 10),
-                              Text(
-                                item['mime'] == 'application/pdf'
-                                    ? 'Documento PDF'
-                                    : 'Arquivo',
-                                style: Theme.of(context).textTheme.bodySmall,
-                              ),
-                            ],
+                                  )
+                                : !s.hasData
+                                ? const Center(
+                                    child: CircularProgressIndicator(),
+                                  )
+                                : ClipRRect(
+                                    borderRadius: BorderRadius.circular(8),
+                                    child: Image.memory(
+                                      s.data!,
+                                      fit: BoxFit.contain,
+                                      cacheWidth: 700,
+                                      filterQuality: FilterQuality.high,
+                                    ),
+                                  ),
                           ),
-                        const SizedBox(height: 20),
+                        ),
+                        const SizedBox(height: 12),
                       ],
                       Text(
                         item['name'] ?? item['subject'],
@@ -117,212 +111,196 @@ extension _Details on _WorkspaceState {
                           fontWeight: FontWeight.w600,
                         ),
                       ),
-                      const SizedBox(height: 22),
+                      const SizedBox(height: 14),
                       if (isDoc) ...[
-                        badge(item['status']),
-                        const SizedBox(height: 16),
-                        meta(
-                          'Formato / tamanho',
-                          '${item['mime'] == 'application/pdf' ? 'PDF' : item['mime'].toString().split('/').last.toUpperCase()} · ${size(item['size'])}',
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: badge(item['status']),
+                        ),
+                        const SizedBox(height: 12),
+                        FormColumns(
+                          minWidth: 115,
+                          children: [
+                            meta(
+                              'Formato / tamanho',
+                              "${item['mime'] == 'application/pdf' ? 'PDF' : item['mime'].toString().split('/').last.toUpperCase()} · ${size(item['size'])}",
+                            ),
+                            meta('Enviado em', date(item['created'])),
+                          ],
                         ),
                         meta('Tipo documental', item['type']),
-                        meta('Pasta', pathOf(item['folder'], folders)),
-                        if (student != null)
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 12),
-                            child: button(
-                              'Abrir pasta do aluno',
-                              () => go('students', student['id']),
-                              icon: FLucideIcons.userRound,
+                        if (widget.section != 'students' ||
+                            widget.student != student?['id']) ...[
+                          if (own)
+                            meta('Pasta', pathOf(item['folder'], folders))
+                          else
+                            meta(
+                              'Origem',
+                              'Arquivo compartilhado por solicitação',
                             ),
-                          ),
-                        meta(
-                          'Aluno',
-                          List<JsonMap>.from(data['students'])
-                                  .where((p) => p['folder'] == item['folder'])
-                                  .firstOrNull?['name'] ??
-                              (own
-                                  ? 'Sem vínculo'
-                                  : 'Arquivo compartilhado por solicitação'),
-                        ),
-                        meta('Enviado em', date(item['created'])),
-                        if (u['department'] != null || u['role'] == 'admin')
-                          button('Conferir documento', () => reviewForm(item)),
+                          if (student != null)
+                            TextButton(
+                              onPressed: () => go('students', student['id']),
+                              child: const Text('Abrir pasta do aluno'),
+                            ),
+                        ],
                         if (item['note'] != '')
                           meta('Observação', item['note']),
-                        button(
-                          'Abrir / baixar',
-                          busy
-                              ? null
-                              : () => run(() async {
-                                  final b = await api.bytes(item['id']);
-                                  if (mounted) {
-                                    await preview(
-                                      context,
-                                      b,
-                                      item['name'],
-                                      pdf: item['mime'] == 'application/pdf',
-                                    );
-                                  }
-                                }),
-                          icon: FLucideIcons.externalLink,
-                          primary: true,
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: [
+                            button(
+                              'Abrir / baixar',
+                              busy
+                                  ? null
+                                  : () => run(() async {
+                                      final bytes = await api.bytes(item['id']);
+                                      if (mounted) {
+                                        await preview(
+                                          context,
+                                          bytes,
+                                          item['name'],
+                                          pdf:
+                                              item['mime'] == 'application/pdf',
+                                        );
+                                      }
+                                    }),
+                              icon: FLucideIcons.externalLink,
+                              primary: true,
+                            ),
+                            if (u['department'] != null || u['role'] == 'admin')
+                              button(
+                                'Conferir documento',
+                                () => reviewForm(item),
+                              ),
+                            if (own) ...[
+                              button(
+                                'Editar / mover',
+                                () => documentForm(data, item),
+                              ),
+                              TextButton(
+                                onPressed: busy
+                                    ? null
+                                    : () => run(() async {
+                                        if (await confirm(
+                                          context,
+                                          'Excluir “${item['name']}” permanentemente?',
+                                        )) {
+                                          await api.send(
+                                            'DELETE',
+                                            'documents/${item['id']}',
+                                          );
+                                          closeDetails();
+                                        }
+                                      }),
+                                style: TextButton.styleFrom(
+                                  foregroundColor: Theme.of(context)
+                                      .colorScheme
+                                      .error,
+                                ),
+                                child: const Text('Excluir documento'),
+                              ),
+                            ],
+                          ],
                         ),
-                        if (own) ...[
-                          const SizedBox(height: 8),
-                          button(
-                            'Editar / mover',
-                            () => documentForm(data, item),
-                          ),
-                          const SizedBox(height: 8),
-                          button(
-                            'Excluir documento',
-                            busy
-                                ? null
-                                : () => run(() async {
-                                    if (await confirm(
-                                      context,
-                                      'Excluir “${item['name']}” permanentemente?',
-                                    )) {
-                                      await api.send(
-                                        'DELETE',
-                                        'documents/${item['id']}',
-                                      );
-                                      closeDetails();
-                                    }
-                                  }),
-                          ),
-                        ],
                       ],
                       if (kind == 'request') ...[
-                        meta('Protocolo', item['protocol']),
-                        if (student != null || item['student_name'] != null)
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: meta('Protocolo', item['protocol']),
+                            ),
+                            badge(item['state']),
+                          ],
+                        ),
+                        if (studentName != null)
                           meta(
-                            'Aluno',
-                            student?['name'] ?? item['student_name'],
+                            studentName == requester
+                                ? 'Aluno solicitante'
+                                : 'Aluno',
+                            studentName,
                           ),
-                        badge(item['state']),
-                        const SizedBox(height: 16),
-                        meta(
-                          'Setor responsável',
-                          {
-                                'secretaria': 'Secretaria',
-                                'coordenacao': 'Coordenação',
-                              }[item['department']] ??
-                              item['department'],
+                        if (requester != null && requester != studentName)
+                          meta('Solicitante', requester),
+                        FormColumns(
+                          minWidth: 120,
+                          children: [
+                            meta(
+                              'Setor responsável',
+                              roles[item['department']] ?? item['department'],
+                            ),
+                            meta('Criada em', date(item['created'])),
+                          ],
                         ),
-                        meta('Criada em', date(item['created'])),
-                        meta('Última atualização', date(item['updated'])),
-                        meta(
-                          'Solicitante',
-                          item['requester_name'] ??
-                              List<JsonMap>.from(data['session']['users'])
-                                  .where((u) => u['id'] == item['requester'])
-                                  .firstOrNull?['name'] ??
-                              item['requester'],
-                        ),
+                        if (date(item['updated']) != date(item['created']))
+                          meta('Atualizada em', date(item['updated'])),
                         meta('Descrição', item['description']),
                         if (item['result'] != '')
                           meta('Resposta', item['result']),
-                        for (final doc in List<JsonMap>.from(
-                          item['documents'] ?? [],
-                        ))
-                          ListTile(
-                            contentPadding: EdgeInsets.zero,
-                            dense: true,
-                            leading: const Icon(
-                              FLucideIcons.paperclip,
-                              size: 16,
-                            ),
-                            title: Text(
-                              doc['name'],
-                              style: const TextStyle(fontSize: 12),
-                            ),
-                            onTap: () => run(() async {
-                              final bytes = await api.bytes(doc['id']);
-                              if (mounted) {
-                                await preview(
-                                  context,
-                                  bytes,
-                                  doc['name'],
-                                  pdf: doc['mime'] == 'application/pdf',
-                                );
-                              }
-                            }),
-                            trailing: IconButton(
-                              tooltip: 'Detalhes de ${doc['name']}',
-                              onPressed: () => choose(doc, 'document'),
-                              icon: const Icon(
-                                FLucideIcons.panelRight,
-                                size: 17,
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: [
+                            if (item['state'] != 'Concluída')
+                              button(
+                                'Associar documento',
+                                () => attachForm(data, item),
                               ),
-                            ),
-                          ),
-                        if (item['state'] != 'Concluída')
-                          button(
-                            'Associar documento',
-                            () => attachForm(data, item),
-                          ),
-                        if (item['service'] == 'requerimento') ...[
-                          const SizedBox(height: 8),
-                          button(
-                            'Gerar requerimento PDF',
-                            busy
-                                ? null
-                                : () => run(() async {
-                                    final b = await api.pdf(item['id']);
-                                    if (!mounted) return;
-                                    await preview(
-                                      context,
-                                      b,
-                                      'Requerimento.pdf',
-                                    );
-                                    if (!mounted ||
-                                        item['state'] == 'Concluída') {
-                                      return;
-                                    }
-                                    JsonMap? uploaded;
-                                    final saved = await uploadDialog(
-                                      context,
-                                      api,
-                                      folders,
-                                      student?['folder'] ??
-                                          folders.firstOrNull?['id'],
-                                      fixedDestination: student != null,
-                                      personName: student?['name'],
-                                      bytes: b,
-                                      filename: 'Requerimento.pdf',
-                                      onUploaded: (d) => uploaded = d,
-                                    );
-                                    if (saved == true) {
-                                      await api.send(
-                                        'POST',
-                                        'requests/${item['id']}/documents',
-                                        {'document': uploaded!['id']},
-                                      );
-                                      await choose(item, 'request');
-                                    }
-                                  }),
-                          ),
-                        ],
-                        const SizedBox(height: 16),
-                        if (item['requester'] == u['id'] &&
-                            item['state'] == 'Aguardando solicitante')
-                          button(
-                            'Responder pendência',
-                            () => requestAction(
-                              item,
-                              'complement',
-                              'Responder pendência',
-                            ),
-                          ),
-                        if ((u['role'] == 'admin' ||
-                                u['department'] == item['department']) &&
-                            item['state'] != 'Concluída')
-                          Wrap(
-                            runSpacing: 8,
-                            spacing: 6,
-                            children: [
+                            if (item['service'] == 'requerimento')
+                              button(
+                                'Gerar requerimento PDF',
+                                busy
+                                    ? null
+                                    : () => run(() async {
+                                        final b = await api.pdf(item['id']);
+                                        if (!mounted) return;
+                                        await preview(
+                                          context,
+                                          b,
+                                          'Requerimento.pdf',
+                                        );
+                                        if (!mounted ||
+                                            item['state'] == 'Concluída') {
+                                          return;
+                                        }
+                                        JsonMap? uploaded;
+                                        final saved = await uploadDialog(
+                                          context,
+                                          api,
+                                          folders,
+                                          student?['folder'] ??
+                                              folders.firstOrNull?['id'],
+                                          fixedDestination: student != null,
+                                          personName: student?['name'],
+                                          bytes: b,
+                                          filename: 'Requerimento.pdf',
+                                          onUploaded: (d) => uploaded = d,
+                                        );
+                                        if (saved == true) {
+                                          await api.send(
+                                            'POST',
+                                            'requests/${item['id']}/documents',
+                                            {'document': uploaded!['id']},
+                                          );
+                                          await choose(item, 'request');
+                                        }
+                                      }),
+                              ),
+                            if (item['requester'] == u['id'] &&
+                                item['state'] == 'Aguardando solicitante')
+                              button(
+                                'Responder pendência',
+                                () => requestAction(
+                                  item,
+                                  'complement',
+                                  'Responder pendência',
+                                ),
+                              ),
+                            if ((u['role'] == 'admin' ||
+                                    u['department'] == item['department']) &&
+                                item['state'] != 'Concluída') ...[
                               if (item['state'] == 'Recebida')
                                 button(
                                   'Iniciar atendimento',
@@ -377,6 +355,41 @@ extension _Details on _WorkspaceState {
                                 ),
                               ),
                             ],
+                          ],
+                        ),
+                        for (final doc in List<JsonMap>.from(
+                          item['documents'] ?? [],
+                        ))
+                          ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            dense: true,
+                            leading: const Icon(
+                              FLucideIcons.paperclip,
+                              size: 16,
+                            ),
+                            title: Text(
+                              doc['name'],
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                            onTap: () => run(() async {
+                              final bytes = await api.bytes(doc['id']);
+                              if (mounted) {
+                                await preview(
+                                  context,
+                                  bytes,
+                                  doc['name'],
+                                  pdf: doc['mime'] == 'application/pdf',
+                                );
+                              }
+                            }),
+                            trailing: IconButton(
+                              tooltip: 'Detalhes de ${doc['name']}',
+                              onPressed: () => choose(doc, 'document'),
+                              icon: const Icon(
+                                FLucideIcons.panelRight,
+                                size: 17,
+                              ),
+                            ),
                           ),
                         const SizedBox(height: 24),
                         const Text(

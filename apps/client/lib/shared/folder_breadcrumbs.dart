@@ -5,7 +5,8 @@ import 'api.dart';
 
 class FolderBreadcrumbs extends StatelessWidget {
   final List<JsonMap> folders;
-  final String current, rootLabel;
+  final String? current;
+  final String rootLabel;
   final ValueChanged<String?> open;
   const FolderBreadcrumbs({
     super.key,
@@ -42,7 +43,9 @@ class FolderBreadcrumbs extends StatelessWidget {
       children: [
         IconButton(
           tooltip: 'Subir uma pasta',
-          onPressed: () => open(path.lastOrNull?['parent']),
+          onPressed: current == null
+              ? null
+              : () => open(path.lastOrNull?['parent']),
           icon: const Icon(FLucideIcons.arrowUp, size: 18),
         ),
         Expanded(

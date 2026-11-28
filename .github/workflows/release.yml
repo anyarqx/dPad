@@ -1,11 +1,14 @@
 name: Distribuição
 on:
+  push:
+    branches: [main]
+  pull_request:
   workflow_dispatch:
     inputs:
       linux_x64:
         description: linux-x64
         type: boolean
-        default: false
+        default: true
       linux_arm64:
         description: linux-arm64
         type: boolean
@@ -13,7 +16,7 @@ on:
       windows_x64:
         description: windows-x64
         type: boolean
-        default: false
+        default: true
       windows_arm64:
         description: windows-arm64
         type: boolean
@@ -25,13 +28,17 @@ on:
       android_arm64:
         description: android-arm64
         type: boolean
-        default: false
+        default: true
       android_x64:
         description: android-x64
         type: boolean
         default: false
       web:
         description: web
+        type: boolean
+        default: true
+      android_signed:
+        description: Assinar Android com os secrets da distribuição
         type: boolean
         default: false
       tag:
@@ -56,10 +63,13 @@ jobs:
         shell: bash
         env:
           INPUTS: ${{ toJSON(inputs) }}
+          EVENT: ${{ github.event_name }}
         run: |
           python3 - <<'PYTHON'
           import json, os
           options = json.loads(os.environ['INPUTS'] or '{}') or {}
+          if os.environ['EVENT'] != 'workflow_dispatch':
+              options = dict.fromkeys(['linux_x64', 'windows_x64', 'android_arm64', 'web'], True)
           entries = [('linux_x64', {'id': 'linux-x64', 'os': 'ubuntu-22.04', 'command': 'bash tools/build/linux.sh x64', 'platform': 'linux'}), ('linux_arm64', {'id': 'linux-arm64', 'os': 'ubuntu-22.04-arm', 'command': 'bash tools/build/linux.sh arm64', 'platform': 'linux'}), ('windows_x64', {'id': 'windows-x64', 'os': 'windows-2022', 'command': './tools/build/windows.ps1 -Architecture x64', 'platform': 'windows'}), ('windows_arm64', {'id': 'windows-arm64', 'os': 'windows-11-arm', 'command': './tools/build/windows.ps1 -Architecture arm64', 'platform': 'windows'}), ('android_armv7', {'id': 'android-armv7', 'os': 'ubuntu-24.04', 'command': 'bash tools/build/android.sh armv7', 'platform': 'android'}), ('android_arm64', {'id': 'android-arm64', 'os': 'ubuntu-24.04', 'command': 'bash tools/build/android.sh arm64', 'platform': 'android'}), ('android_x64', {'id': 'android-x64', 'os': 'ubuntu-24.04', 'command': 'bash tools/build/android.sh x64', 'platform': 'android'}), ('web', {'id': 'web', 'os': 'ubuntu-24.04', 'command': 'bash tools/build/web.sh', 'platform': 'web'})]
           selected = [m for key, m in entries if options.get(key) is True]
           with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
@@ -85,7 +95,7 @@ jobs:
         run: |
           flutter pub get
           flutter analyze
-          flutter test
+      - run: python3 tools/test-client.py
   build:
     needs: [select, verify]
     if: needs.select.outputs.any == 'true'
@@ -107,7 +117,7 @@ jobs:
         with:
           version: ${{ env.FLUTTER_VERSION }}
       - name: Assinatura Android
-        if: matrix.platform == 'android'
+        if: matrix.platform == 'android' && (inputs.android_signed || inputs.tag != '')
         shell: bash
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -122,7 +132,7 @@ jobs:
       - name: Compilar e empacotar (Linux, Android e Web)
         if: matrix.platform != 'windows'
         shell: bash
-        run: ${{ matrix.command }}
+        run: ${{ matrix.command }} ${{ matrix.platform == 'android' && !inputs.android_signed && inputs.tag == '' && 'debug' || '' }}
       - name: Compilar e empacotar (Windows)
         if: matrix.platform == 'windows'
         shell: pwsh
@@ -130,12 +140,12 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: dist-${{ matrix.id }}
-          path: dist/DoPapelAoDigital-${{ matrix.id }}.*
+          path: dist/DoPapelAoDigital-${{ matrix.id }}*
           if-no-files-found: error
           retention-days: 14
   publish:
     needs: build
-    if: inputs.tag != ''
+    if: github.event_name == 'workflow_dispatch' && inputs.tag != ''
     runs-on: ubuntu-24.04
     permissions:
       contents: write
