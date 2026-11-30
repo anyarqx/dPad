@@ -6,6 +6,7 @@ import 'package:shelf/shelf_io.dart' as io;
 import '../lib/src/database.dart';
 import '../lib/src/store.dart';
 import '../lib/src/app.dart';
+import '../lib/src/auth.dart';
 
 Future<void> main(List<String> args) async {
   final dir = await Directory.systemTemp.createTemp('dpad-benchmark-');
@@ -16,6 +17,13 @@ Future<void> main(List<String> args) async {
   final client = HttpClient();
   try {
     await store.seed(test: true);
+    final auth = Auth(store);
+    final credential = await auth.hashPassword(auth.randomToken());
+    await db.exec(
+      'INSERT INTO credentials(user,login,salt,password_hash) VALUES (?,?,?,?)',
+      ['secretaria', 'secretaria', credential.salt, credential.hash],
+    );
+    final token = (await auth.issue('secretaria'))['token'];
     final count = args.isEmpty ? 1000 : int.parse(args.first);
     await db.transaction(() async {
       for (var i = 0; i < count; i++) {
@@ -44,7 +52,7 @@ Future<void> main(List<String> args) async {
       for (var i = 0; i < 12; i++) {
         final timer = Stopwatch()..start();
         final request = await client.getUrl(Uri.parse('$root/$path'));
-        request.headers.set('X-Profile', 'secretaria');
+        request.headers.set('Authorization', 'Bearer $token');
         final response = await request.close();
         await response.drain<void>();
         if (response.statusCode != 200)

@@ -294,6 +294,31 @@ class Maintenance {
     );
   }
 
+  Future<void> provisionBundledAccounts(Map actor) async {
+    final inspected = await inspectSaved(actor, sampleId);
+    final id = inspected['id'] as String;
+    try {
+      final live = await s.db.native;
+      live.execute('ATTACH DATABASE ? AS sample', [
+        '${directory.path}/incoming-$id/database.sqlite',
+      ]);
+      try {
+        live.execute('''
+          INSERT INTO main.credentials(user,login,salt,password_hash)
+          SELECT c.user,c.login,c.salt,c.password_hash
+          FROM sample.credentials c
+          JOIN sample.users expected ON expected.id=c.user
+          JOIN main.users actual ON actual.id=c.user AND actual.role=expected.role
+          WHERE NOT EXISTS(SELECT 1 FROM main.credentials)
+        ''');
+      } finally {
+        live.execute('DETACH DATABASE sample');
+      }
+    } finally {
+      await discard(actor, id);
+    }
+  }
+
   Future<Map<String, dynamic>> inspect(Map u, Stream<List<int>> bytes) async {
     authorize(u);
     await directory.create(recursive: true);
@@ -418,12 +443,11 @@ class Maintenance {
         if (file == null || file['size'] != doc['size'])
           throw ApiError(400, 'O backup não contém todos os documentos.');
       }
-      if (!s.testMode &&
-          snapshot
-              .select(
-                "SELECT c.user FROM credentials c JOIN users u ON u.id=c.user WHERE c.enabled=1 AND u.role='admin'",
-              )
-              .isEmpty)
+      if (snapshot
+          .select(
+            "SELECT c.user FROM credentials c JOIN users u ON u.id=c.user WHERE c.enabled=1 AND u.role='admin'",
+          )
+          .isEmpty)
         throw ApiError(400, 'O backup precisa manter um administrador ativo.');
     } finally {
       snapshot.close();

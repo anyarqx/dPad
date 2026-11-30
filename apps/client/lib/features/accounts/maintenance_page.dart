@@ -143,10 +143,8 @@ class _MaintenancePageState extends State<MaintenancePage> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text("${copy['institution']} · ${date(copy['created'])}"),
-              Text(
-                testMode
-                    ? 'Os registros atuais do ambiente de testes serão guardados em outro backup.'
-                    : 'A instalação atual será guardada em outro backup. Entre novamente após restaurar.',
+              const Text(
+                'A instalação atual será guardada em outro backup. Entre novamente após restaurar.',
               ),
               const SizedBox(height: 12),
               for (final e in labels.entries)
@@ -289,7 +287,6 @@ class _MaintenancePageState extends State<MaintenancePage> {
   Widget build(BuildContext c) => PageLayout(
     header: PageHeader(
       title: 'Manutenção',
-      subtitle: testMode ? 'Ambiente de testes' : null,
       actions: [
         button(
           'Instituição',

@@ -50,15 +50,9 @@ Handler buildHandler(
   final audit = Audit(s);
   Map<String, dynamic> user(Request r) =>
       r.context['user'] as Map<String, dynamic>;
-  const testUsers =
-      '''SELECT u.* FROM users u LEFT JOIN credentials c ON c.user=u.id
-      WHERE coalesce(c.enabled,1)=1 AND
-      (c.user IS NOT NULL OR NOT EXISTS(SELECT 1 FROM teacher_profiles p WHERE p.user=u.id))''';
   Future<Map<String, dynamic>> session(Map<String, dynamic> u) async => {
     'user': u,
-    'users': s.testMode
-        ? await s.db.rows('$testUsers ORDER BY u.name COLLATE NOCASE')
-        : [u],
+    'users': [u],
     'services': services,
     'test': s.testMode,
   };
@@ -380,7 +374,7 @@ Handler buildHandler(
     '/api/v1/auth/status',
     (Request r) async => json({
       'test': s.testMode,
-      'setupRequired': !s.testMode && !await auth.configured(),
+      'setupRequired': !await auth.configured(),
       'setupLocal':
           (r.context['shelf.io.connection_info'] as HttpConnectionInfo?)
               ?.remoteAddress
@@ -389,11 +383,6 @@ Handler buildHandler(
     }),
   );
   router.post('/api/v1/auth/setup', (Request r) async {
-    if (s.testMode)
-      throw ApiError(
-        403,
-        'Configure o primeiro administrador na instalação normal.',
-      );
     final connection =
         r.context['shelf.io.connection_info'] as HttpConnectionInfo?;
     if (connection == null || !connection.remoteAddress.isLoopback)
@@ -416,7 +405,7 @@ Handler buildHandler(
     return json(session);
   });
   router.post('/api/v1/auth/logout', (Request r) async {
-    if (!s.testMode) await auth.logout(r.headers['authorization']!);
+    await auth.logout(r.headers['authorization']!);
     return json({'loggedOut': true});
   });
   router.post('/api/v1/auth/password', (Request r) async {
@@ -832,7 +821,7 @@ Handler buildHandler(
       if (origin != null && originAllowed)
         'access-control-allow-origin': origin,
       'vary': 'Origin',
-      'access-control-allow-headers': 'Content-Type, X-Profile, Authorization',
+      'access-control-allow-headers': 'Content-Type, Authorization',
       'access-control-allow-methods': 'GET, POST, PATCH, DELETE, OPTIONS',
     };
     Response response;
@@ -851,22 +840,8 @@ Handler buildHandler(
             'api/v1/auth/setup',
           ].contains(r.url.path)) {
         response = await router(r);
-      } else if (!s.testMode) {
-        final authenticated = await auth.authenticate(
-          r.headers['authorization'],
-        );
-        actor = authenticated;
-        response = await router(r.change(context: {'user': actor}));
       } else {
-        final profile = r.headers['x-profile'] ?? '';
-        var users = await s.db.rows('$testUsers AND u.id=?', [profile]);
-        if (users.isEmpty &&
-            profile == 'local' &&
-            ['api/v1/session', 'api/v1/bootstrap'].contains(r.url.path))
-          users = await s.db.rows("$testUsers AND u.id='admin'");
-        if (users.isEmpty)
-          throw ApiError(401, 'Selecione um perfil do ambiente de testes.');
-        actor = users.first;
+        actor = await auth.authenticate(r.headers['authorization']);
         response = await router(r.change(context: {'user': actor}));
       }
     } on ApiError catch (e) {

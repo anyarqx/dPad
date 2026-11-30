@@ -18,13 +18,13 @@ final apiProvider = Provider((ref) {
 final dataProvider = FutureProvider<JsonMap>((ref) async {
   final api = ref.watch(apiProvider);
   final auth = await api.get('auth/status');
-  if (auth['test'] != true && api.token == null) return {'auth': auth};
+  if (api.token == null) return {'auth': auth};
   try {
     final bootstrap = await api.get('bootstrap');
     api.profile = bootstrap['session']['user']['id'];
     return JsonMap.from(bootstrap);
   } on ApiException catch (e) {
-    if (e.status == 401 && auth['test'] != true) {
+    if (e.status == 401) {
       return {'auth': auth, 'message': e.message};
     }
     rethrow;
@@ -112,7 +112,6 @@ class Api {
   }
 
   Map<String, String> get headers => {
-    'X-Profile': profile,
     if (token != null) 'Authorization': 'Bearer $token',
   };
   Future<JsonMap> checkServer(String value) async {

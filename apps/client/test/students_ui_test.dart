@@ -95,7 +95,6 @@ void main() {
     SharedPreferencesLinux.registerWith();
     application.preferences = await SharedPreferences.getInstance();
     await application.preferences.setString('api', api.base);
-    await application.preferences.setString('profile', 'local');
     application.themeMode.value = ThemeMode.light;
   });
   tearDownAll(() async {
@@ -176,7 +175,7 @@ void main() {
 
       await load();
       expect(find.text('Nenhum aluno cadastrado'), findsOneWidget);
-      expect(find.byKey(const ValueKey('test-profile')), findsNothing);
+      expect(find.byTooltip('Sair da conta'), findsOneWidget);
       expect(find.text('Requerimento demonstrativo.pdf'), findsNothing);
       expect(find.text('Ana Oliveira'), findsNothing);
       await tester.enterText(find.byType(EditableText).first, 'cadastrado');

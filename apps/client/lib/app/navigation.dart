@@ -73,11 +73,10 @@ extension _Navigation on _WorkspaceState {
       onSelected: (v) => v == 'password' ? changePassword() : logout(),
       itemBuilder: (_) => [
         PopupMenuItem(enabled: false, child: Text(user['name'])),
-        if (data['session']['test'] != true)
-          const PopupMenuItem(
-            value: 'password',
-            child: Text('Alterar minha senha'),
-          ),
+        const PopupMenuItem(
+          value: 'password',
+          child: Text('Alterar minha senha'),
+        ),
         const PopupMenuItem(value: 'logout', child: Text('Sair da conta')),
       ],
       child: compact
@@ -120,10 +119,7 @@ extension _Navigation on _WorkspaceState {
                         children: [
                           Expanded(
                             child: Text(
-                              data['session']['test'] == true
-                                  ? 'Ambiente de testes'
-                                  : data['institution']?['name'] ??
-                                        'Instituição',
+                              data['institution']?['name'] ?? 'Instituição',
                               maxLines: 1,
                               style: TextStyle(
                                 fontSize: 11,
@@ -338,41 +334,7 @@ extension _Navigation on _WorkspaceState {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   const PixelDivider(),
-                  if (!compact &&
-                      data['session']['test'] == true &&
-                      data['session']['users'].length > 1)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 8,
-                      ),
-                      child: DropdownButton<String>(
-                        key: const ValueKey('test-profile'),
-                        value: api.profile,
-                        isExpanded: true,
-                        underline: const SizedBox.shrink(),
-                        items: [
-                          for (final u in List<JsonMap>.from(
-                            data['session']['users'],
-                          ))
-                            DropdownMenuItem(
-                              value: u['id'] as String,
-                              child: navText(
-                                '${u['name']} · ${roles[u['role']] ?? u['role']}',
-                                size: 12,
-                              ),
-                            ),
-                        ],
-                        onChanged: (v) async {
-                          api.profile = v!;
-                          await preferences.setString('profile', v);
-                          go('students');
-                          refresh();
-                        },
-                      ),
-                    )
-                  else
-                    accountMenu,
+                  accountMenu,
                   const SizedBox(height: 6),
                 ],
               ),

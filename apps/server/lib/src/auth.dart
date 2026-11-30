@@ -187,7 +187,7 @@ class Auth {
   Future<List<Map<String, dynamic>>> accounts(Map u) async {
     admin(u);
     final rows = await s.db.rows(
-      'SELECT u.*,c.login,c.enabled,c.revision FROM users u ${s.testMode ? 'LEFT JOIN' : 'JOIN'} credentials c ON c.user=u.id ORDER BY u.name COLLATE NOCASE',
+      'SELECT u.*,c.login,c.enabled,c.revision FROM users u JOIN credentials c ON c.user=u.id ORDER BY u.name COLLATE NOCASE',
     );
     final links = <String, List<String>>{};
     for (final link in await s.db.rows(

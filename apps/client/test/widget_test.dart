@@ -25,11 +25,23 @@ void main() {
       Platform.isLinux && Platform.environment['DPAD_UI_TESTS'] == '1';
   late Process server;
   late Directory directory;
-  final api = Api()..profile = 'aluno';
+  final api = Api();
   final workflowApi = Api();
   final maintenanceApi = Api();
   final connection = Api();
   late JsonMap data;
+  const demoPassword = 'dpad-demo-2026';
+
+  Future<void> enterAccount(WidgetTester tester, String login) async {
+    expect(find.text('Entrar no dPad'), findsOneWidget);
+    await tester.enterText(find.byKey(const ValueKey('field:Usuário')), login);
+    await tester.enterText(
+      find.byKey(const ValueKey('field:Senha')),
+      demoPassword,
+    );
+    await tester.tap(find.text('Entrar'));
+  }
+
   setUpAll(() async {
     TestWidgetsFlutterBinding.ensureInitialized();
     await (FontLoader('packages/forui/Inter')..addFont(
@@ -84,8 +96,8 @@ void main() {
       SharedPreferencesLinux.registerWith();
       application.preferences = await SharedPreferences.getInstance();
       await application.preferences.setString('api', api.base);
-      await application.preferences.setString('profile', 'aluno');
     }
+    await api.authenticate({'login': 'aluno', 'password': demoPassword});
     data = {
       'session': await api.get('session'),
       'folders': await api.get('folders'),
@@ -116,9 +128,6 @@ void main() {
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
-      await tester.runAsync(
-        () => application.preferences.setString('profile', 'admin'),
-      );
       addTearDown(maintenanceApi.client.close);
       await tester.pumpWidget(
         ProviderScope(
@@ -142,10 +151,18 @@ void main() {
       }
 
       await waitForData();
+      await enterAccount(tester, 'admin');
+      await waitForData();
+      expect(find.byTooltip('Sair da conta'), findsOneWidget);
+      await tester.tap(find.byTooltip('Conta atual'));
+      await tester.pumpAndSettle();
+      expect(find.text('Alterar minha senha'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Contas e acessos').first);
       await waitForData();
       expect(find.text('Cadastrar conta'), findsOneWidget);
-      expect(find.textContaining('Perfil de teste'), findsWidgets);
+      expect(find.text('Administração · admin'), findsOneWidget);
       await tester.tap(find.text('Configurações'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Aparência'));
@@ -185,7 +202,7 @@ void main() {
       await tester.tap(find.text('Banco fictício incluído'));
       await waitForData();
       expect(
-        find.textContaining('registros atuais do ambiente'),
+        find.textContaining('Entre novamente após restaurar'),
         findsOneWidget,
       );
       await tester.tap(find.text('Cancelar'));
@@ -254,6 +271,14 @@ void main() {
       );
       expect(connection.profile, 'local');
       expect(connection.token, isNull);
+      await expectLater(
+        connection.get('bootstrap'),
+        throwsA(isA<ApiException>().having((e) => e.status, 'status', 401)),
+      );
+      await connection.authenticate({
+        'login': 'aluno',
+        'password': demoPassword,
+      });
       final session = await connection.get('bootstrap');
       expect(session['session']['test'], isTrue);
     },
@@ -383,10 +408,12 @@ void main() {
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
-      workflowApi.profile = 'aluno';
-      await tester.runAsync(() async {
-        await application.preferences.setString('profile', 'aluno');
-      });
+      await tester.runAsync(
+        () => workflowApi.authenticate({
+          'login': 'aluno',
+          'password': demoPassword,
+        }),
+      );
       await tester.pumpWidget(
         ProviderScope(
           overrides: [apiProvider.overrideWithValue(workflowApi)],
@@ -395,7 +422,7 @@ void main() {
       );
       Future<void> load() async {
         await tester.pump();
-        for (var i = 0; i < 60; i++) {
+        for (var i = 0; i < 160; i++) {
           await tester.runAsync(() async {
             await Future<void>.delayed(const Duration(milliseconds: 50));
           });
@@ -422,11 +449,12 @@ void main() {
         await load();
       }
 
-      Future<void> profile(String label) async {
-        await tester.tap(find.byKey(const ValueKey('test-profile')));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text(label).last);
+      Future<void> switchAccount(String login) async {
+        await tester.tap(find.byTooltip('Sair da conta'));
         await load();
+        await enterAccount(tester, login);
+        await load();
+        expect(find.byTooltip('Conta atual'), findsOneWidget);
       }
 
       Future<void> open(String section, String subject) async {
@@ -493,20 +521,20 @@ void main() {
         'Declaração com dados fictícios para a feira.',
         attach: true,
       );
-      await profile('Marina Costa · Secretaria');
+      await switchAccount('secretaria');
       await open('Atendimento', declaration);
       await tap('Iniciar atendimento');
       await message('Pedir complemento', 'Informe a finalidade da declaração.');
-      await profile('Ana Oliveira · Aluno');
+      await switchAccount('aluno');
       await open('Solicitações', declaration);
       await message(
         'Responder pendência',
         'Finalidade: apresentação científica.',
       );
-      await profile('Marina Costa · Secretaria');
+      await switchAccount('secretaria');
       await open('Atendimento', declaration);
       await message('Concluir', 'Declaração preparada para demonstração.');
-      await profile('Ana Oliveira · Aluno');
+      await switchAccount('aluno');
       await open('Solicitações', declaration);
       expect(
         find.text('Declaração preparada para demonstração.'),
@@ -528,18 +556,18 @@ void main() {
         'Concluída',
       );
 
-      await profile('Júlia Santos · Grêmio');
+      await switchAccount('gremio');
       const activity = 'Atividade do grêmio na feira';
       await create(
         activity,
         'Solicitamos o auditório para uma atividade fictícia.',
         activity: true,
       );
-      await profile('Paulo Alves · Coordenação');
+      await switchAccount('coordenacao');
       await open('Atendimento', activity);
       await tap('Iniciar atendimento');
       await message('Concluir', 'Atividade demonstrativa autorizada.');
-      await profile('Júlia Santos · Grêmio');
+      await switchAccount('gremio');
       await open('Solicitações', activity);
       expect(find.text('Atividade demonstrativa autorizada.'), findsOneWidget);
       expect(
@@ -549,9 +577,6 @@ void main() {
       await tester.pumpWidget(const SizedBox());
       workflowApi.client.close();
       await tester.pump(const Duration(seconds: 20));
-      await tester.runAsync(() async {
-        await application.preferences.setString('profile', 'aluno');
-      });
       expect(tester.takeException(), isNull);
     },
     skip: !uiEnabled,
@@ -694,7 +719,7 @@ void main() {
       await tester.tap(find.text('Arquivo de documentos').last);
       await load();
       expect(find.byKey(const ValueKey('archive-search')), findsOneWidget);
-      expect(find.byKey(const ValueKey('test-profile')), findsNothing);
+      expect(find.byTooltip('Conta atual'), findsNothing);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
       await tester.pump(const Duration(seconds: 6));

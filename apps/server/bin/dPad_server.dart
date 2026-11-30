@@ -66,7 +66,7 @@ Future<void> main(List<String> args) async {
     await for (final f in files.list()) {
       if (f is File && f.path.endsWith('.part')) await f.delete();
     }
-    final store = Store(db, files);
+    final store = Store(db, files)..testMode = testMode;
     final testProfiles = await db.rows(
       "SELECT id FROM users WHERE id IN ('admin','aluno')",
     );
@@ -80,7 +80,6 @@ Future<void> main(List<String> args) async {
     if (!testMode && testProfiles.isNotEmpty) {
       throw StateError('Este diretório pertence a uma instalação de testes.');
     }
-    await store.seed(test: testMode);
     if (testMode) await loadTestData(store);
     final interfaces = await NetworkInterface.list(
       type: InternetAddressType.IPv4,

@@ -78,9 +78,16 @@ void main() {
       final health = jsonDecode((await http.get(demo.resolve('/health'))).body);
       expect(health['listen'], '127.0.0.1');
       expect(health['test'], true);
+      final login = await http.post(
+        demo.resolve('/api/v1/auth/login'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'login': 'admin', 'password': 'dpad-demo-2026'}),
+      );
+      expect(login.statusCode, 200, reason: login.body);
+      final token = jsonDecode(login.body)['token'];
       final students = await http.get(
         demo.resolve('/api/v1/students'),
-        headers: {'X-Profile': 'admin'},
+        headers: {'Authorization': 'Bearer $token'},
       );
       expect(students.statusCode, 200);
       expect(jsonDecode(students.body), hasLength(1000));

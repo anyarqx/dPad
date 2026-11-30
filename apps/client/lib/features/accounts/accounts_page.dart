@@ -116,7 +116,7 @@ class _AccountsPageState extends State<AccountsPage> {
                     ),
                   ),
                   subtitle: Text(
-                    '${roles[a['role']] ?? a['role']} · ${a['login'] ?? 'Perfil de teste'}${disabled ? ' · Conta desativada' : ''}',
+                    '${roles[a['role']] ?? a['role']} · ${a['login']}${disabled ? ' · Conta desativada' : ''}',
                     style: const TextStyle(fontSize: 12),
                   ),
                   trailing: hasLogin

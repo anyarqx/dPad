@@ -136,7 +136,6 @@ class _WorkspaceState extends ConsumerState<Workspace>
       480,
     );
     api.base = preferences.getString('api') ?? api.base;
-    api.profile = preferences.getString('profile') ?? 'local';
   }
 
   @override

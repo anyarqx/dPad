@@ -17,7 +17,7 @@ Os pacotes de distribuição ficam em [Releases](https://github.com/anyarqx/dPad
 
 No desktop, abra **Servidor → Conexão e hospedagem**:
 
-- Para experimentar, escolha **Este computador**, marque **Usar dados fictícios** e clique em **Hospedar nesta máquina**. A demonstração usa uma base isolada com 1.000 alunos, 36 turmas e perfis de teste.
+- Para experimentar, escolha **Este computador**, marque **Usar dados fictícios** e clique em **Hospedar nesta máquina**. Na base isolada de 1.000 alunos e 36 turmas, entre com `admin`, `secretaria`, `coordenacao`, `professor`, `gremio`, `aluno` ou `responsavel`. A senha inicial dessas contas fictícias é `dpad-demo-2026`. Use **Sair da conta** para entrar com outro usuário.
 - Para iniciar uma instalação, escolha **Este computador**, mantenha a opção de dados fictícios desmarcada e hospede. A instalação começa vazia. Crie a primeira conta de administração no computador que hospeda o servidor.
 - Para entrar em uma instalação que já existe, escolha **Servidor existente**, informe a URL e use a conta fornecida pela administração. **Servidor → Verificar conexão** mostra os endereços de uma instalação que está em execução.
 

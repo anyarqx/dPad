@@ -249,7 +249,6 @@ extension _Dialogs on _WorkspaceState {
     final previous = api.base;
     await api.health(value);
     await preferences.setString('api', api.base);
-    if (previous != api.base) await preferences.remove('profile');
     if (!mounted) return;
     if (previous != api.base) {
       drafts.clear();
@@ -538,8 +537,6 @@ extension _Dialogs on _WorkspaceState {
         api
           ..token = null
           ..profile = 'local';
-        await preferences.remove('profile');
-        if (!mounted) return;
         drafts.clear();
         go('students');
       }

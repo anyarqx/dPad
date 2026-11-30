@@ -1,8 +1,10 @@
 """Verifica instalação vazia, pasta de aluno, PDF, Web e persistência reais."""
 import json
+from contextlib import closing
 from datetime import date
 from pathlib import Path
 import socket
+import sqlite3
 import subprocess
 import tempfile
 import time
@@ -40,11 +42,9 @@ with tempfile.TemporaryDirectory(prefix='dpad-smoke-') as workspace:
         p.terminate()
         p.wait(timeout=10)
         raise RuntimeError('Servidor não iniciou')
-    def api(path, body=None, profile=None):
+    def api(path, body=None):
         headers = {'Content-Type': 'application/json'}
-        if profile:
-            headers['X-Profile'] = profile
-        elif token:
+        if token:
             headers['Authorization'] = 'Bearer ' + token
         req = urllib.request.Request(origin + '/api/v1/' + path, data=None if body is None else json.dumps(body).encode(), headers=headers)
         with urllib.request.urlopen(req, timeout=30) as r:
@@ -147,25 +147,50 @@ with tempfile.TemporaryDirectory(prefix='dpad-smoke-') as workspace:
     before_test = production_database.read_bytes()
     test = launch(test=True)
     try:
-        state = api('bootstrap', profile='admin')
+        token = None
+        assert not api('auth/status')['setupRequired']
+        token = api('auth/login', {'login': 'responsavel', 'password': 'dpad-demo-2026'})['token']
+        assert len(api('students')) == 1
+        api('auth/logout', {})
+        try:
+            api('bootstrap')
+        except urllib.error.HTTPError as error:
+            assert error.code == 401
+        else:
+            raise AssertionError('sessão fictícia não foi revogada na saída')
+        token = api('auth/login', {'login': 'admin', 'password': 'dpad-demo-2026'})['token']
+        state = api('bootstrap')
         assert state['session']['test']
         assert len(state['classes']) == 36
-        assert len(api('students', profile='admin')) == 1000
-        assert len(api('students', profile='responsavel')) == 1
+        assert len(api('students')) == 1000
         account = api('accounts', {
             'name': 'Operador fictício',
             'login': 'operador.teste',
             'password': 'senha escolhida para esta execução',
             'role': 'secretaria',
-        }, profile='admin')
+        })
     finally:
         stop(test)
     test = launch(test=True)
     try:
-        assert any(row['id'] == account['id'] for row in api('accounts', profile='admin'))
-        assert api('reset', {'confirmation': 'RESTAURAR'}, profile='admin')['restored']
-        assert all(row['id'] != account['id'] for row in api('accounts', profile='admin'))
-        assert len(api('classes', profile='admin')) == 36
+        assert any(row['id'] == account['id'] for row in api('accounts'))
+        inspection = api('maintenance/backups/banco-mock/inspect', {})
+        assert api('maintenance/restore/' + inspection['id'], {'confirmation': 'RESTAURAR'})['restored']
+        token = api('auth/login', {'login': 'admin', 'password': 'dpad-demo-2026'})['token']
+        assert all(row['id'] != account['id'] for row in api('accounts'))
+        assert len(api('classes')) == 36
+    finally:
+        stop(test)
+    with closing(sqlite3.connect(Path(data + '.test') / 'database.sqlite')) as snapshot, snapshot:
+        snapshot.execute("UPDATE institution_settings SET name='Instituição preservada'")
+        snapshot.execute('DELETE FROM sessions')
+        snapshot.execute('DELETE FROM credentials')
+    test = launch(test=True)
+    try:
+        token = api('auth/login', {'login': 'admin', 'password': 'dpad-demo-2026'})['token']
+        assert api('institution')['name'] == 'Instituição preservada'
+        assert len(api('accounts')) == 7
+        assert len(api('students')) == 1000
     finally:
         stop(test)
     assert production_database.read_bytes() == before_test

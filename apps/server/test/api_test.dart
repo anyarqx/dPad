@@ -8,6 +8,7 @@ import 'package:test/test.dart';
 import '../lib/src/database.dart';
 import '../lib/src/store.dart';
 import '../lib/src/app.dart';
+import '../lib/src/auth.dart';
 
 void main() {
   late Directory dir;
@@ -15,6 +16,17 @@ void main() {
   late Store store;
   late HttpServer server;
   late String base;
+  ({String salt, String hash})? credential;
+  final tokens = <String, String>{};
+  Future<void> issueSessions() async {
+    final auth = Auth(store);
+    tokens.clear();
+    for (final row in await db.rows('SELECT user FROM credentials')) {
+      final id = row['user'] as String;
+      tokens[id] = (await auth.issue(id))['token'];
+    }
+  }
+
   setUp(() async {
     dir = await Directory.systemTemp.createTemp('dpad-test-');
     db = Database(File('${dir.path}/db.sqlite'));
@@ -22,6 +34,15 @@ void main() {
     await files.create();
     store = Store(db, files);
     await store.seed(test: true);
+    final hash = credential ??= await Auth(store)
+        .hashPassword('dpad-demo-2026');
+    for (final row in await db.rows('SELECT id FROM users')) {
+      await db.exec(
+        'INSERT INTO credentials(user,login,salt,password_hash) VALUES (?,?,?,?)',
+        [row['id'], row['id'], hash.salt, hash.hash],
+      );
+    }
+    await issueSessions();
     server = await io.serve(buildHandler(store), '127.0.0.1', 0);
     base = 'http://127.0.0.1:${server.port}/api/v1';
   });
@@ -37,7 +58,10 @@ void main() {
     Map<String, dynamic>? data,
   }) async {
     final r = http.Request(method, Uri.parse('$base/$path'))
-      ..headers.addAll({'X-Profile': user, 'Content-Type': 'application/json'});
+      ..headers.addAll({
+        'Content-Type': 'application/json',
+        if (tokens.containsKey(user)) 'Authorization': 'Bearer ${tokens[user]}',
+      });
     if (data != null) r.body = jsonEncode(data);
     return http.Response.fromStream(await r.send());
   }
@@ -182,16 +206,54 @@ void main() {
     },
   );
 
-  test('a primeira abertura do cliente encontra o perfil de testes', () async {
-    final response = await call('GET', 'bootstrap', user: 'local');
+  test('dados fictícios usam login, permissões e saída reais', () async {
+    expect((await call('GET', 'bootstrap', user: 'local')).statusCode, 401);
+    final byProfile = await http.get(
+      Uri.parse('$base/bootstrap'),
+      headers: {'X-Profile': 'admin'},
+    );
+    expect(byProfile.statusCode, 401);
+    final login = await call(
+      'POST',
+      'auth/login',
+      data: {'login': 'aluno', 'password': 'dpad-demo-2026'},
+    );
+    expect(login.statusCode, 200, reason: login.body);
+    tokens['aluno'] = jsonDecode(login.body)['token'];
+    final response = await call('GET', 'bootstrap');
     expect(response.statusCode, 200, reason: response.body);
     final session = jsonDecode(response.body)['session'];
     expect(session['test'], isTrue);
-    expect(session['user']['role'], 'admin');
-    expect((await call('GET', 'folders', user: 'local')).statusCode, 401);
+    expect(session['user']['role'], 'aluno');
+    expect((await call('GET', 'accounts')).statusCode, 403);
+    expect((await call('POST', 'auth/logout')).statusCode, 200);
+    expect((await call('GET', 'bootstrap')).statusCode, 401);
+    tokens['aluno'] = jsonDecode(
+      (await call(
+        'POST',
+        'auth/login',
+        data: {'login': 'aluno', 'password': 'dpad-demo-2026'},
+      )).body,
+    )['token'];
     expect(
-      (await call('GET', 'bootstrap', user: 'inexistente')).statusCode,
-      401,
+      (await call(
+        'POST',
+        'auth/password',
+        data: {
+          'oldPassword': 'dpad-demo-2026',
+          'newPassword': 'senha alterada pelo aluno',
+        },
+      )).statusCode,
+      200,
+    );
+    expect((await call('GET', 'session')).statusCode, 401);
+    expect(
+      (await call(
+        'POST',
+        'auth/login',
+        data: {'login': 'aluno', 'password': 'senha alterada pelo aluno'},
+      )).statusCode,
+      200,
     );
   });
 
@@ -204,7 +266,7 @@ void main() {
       expect(response.statusCode, 200, reason: response.body);
       final rows = jsonDecode(response.body) as List;
       expect(rows.any((row) => row['id'] == 'secretaria'), isTrue);
-      expect(rows.every((row) => row['login'] == null), isTrue);
+      expect(rows.every((row) => row['login'] != null), isTrue);
       expect(
         (await call('GET', 'maintenance/backups', user: 'admin')).statusCode,
         200,
@@ -235,6 +297,8 @@ void main() {
       data: {'confirmation': 'RESTAURAR'},
     );
     expect(restored.statusCode, 200, reason: restored.body);
+    expect((await call('GET', 'session', user: 'admin')).statusCode, 401);
+    await issueSessions();
     final before = jsonDecode(
       (await call('GET', 'documents', user: 'admin')).body,
     ) as List;
@@ -246,6 +310,7 @@ void main() {
       data: {'confirmation': 'RESTAURAR'},
     );
     expect(reset.statusCode, 200, reason: reset.body);
+    await issueSessions();
     final content = await call(
       'GET',
       "documents/${before.first['id']}/content",
@@ -493,7 +558,7 @@ void main() {
                 },
               ),
             )
-            ..headers['X-Profile'] = 'aluno'
+            ..headers['Authorization'] = 'Bearer ${tokens['aluno']}'
             ..files.add(
               http.MultipartFile.fromBytes('file', b, filename: 'original.pdf'),
             );
@@ -685,6 +750,7 @@ void main() {
       )).statusCode,
       200,
     );
+    await issueSessions();
     final documents = jsonDecode((await call('GET', 'documents')).body) as List;
     expect(
       documents.map((row) => row['name']),
