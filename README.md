@@ -4,6 +4,10 @@ Aplicativo para gerenciar pastas de alunos, matrículas, horários, diários, do
 
 ![Grade semanal](apps/client/assets/help/horarios.png)
 
+## Apresentação na feira
+
+A equipe do dPad recebeu um certificado na [VIII Feira Científica e Tecnológica da EETEPA Francisco Coimbra Lobato](https://www.even3.com.br/feira_cientifica_2026_eetepa_santarem-700616/#:~:text=DO%20PAPEL%20AO%20DIGITAL), em Santarém (PA), onde apresentou o projeto **Do Papel ao Digital: Redução do Desperdício de Papel** em 4 de dezembro de 2026.
+
 ## Abrir pela primeira vez
 
 Os pacotes de distribuição ficam em [Releases](https://github.com/anyarqx/dPad/releases).
